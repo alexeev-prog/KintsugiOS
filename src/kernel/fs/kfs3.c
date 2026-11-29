@@ -1,14 +1,16 @@
+#include "kfs3.h"
+
 #include "../../user/ioabi.h"
+#include "../cpu/timer.h"
 #include "../drivers/terminal.h"
+#include "../drivers/tty.h"
 #include "../kklibc/kklibc.h"
 #include "../mm/memory.h"
 #include "../user/auth.h"
 #include "../user/process.h"
 #include "../user/vfs_meta.h"
 #include "iso9660.h"
-#include "kfs3.h"
 #include "vfs.h"
-#include "../drivers/tty.h"
 
 static int active;
 
@@ -235,8 +237,7 @@ int kfs3_permit(const char* absolute, int write) {
     /* Group bits matter for multi-user setups: a user in the file owner's
      * primary group gets 0020/0040 before the world bits are considered. */
     const auth_user_t* account = auth_by_uid(owner);
-    if (account && process_egid() == account->gid
-        && (mode & (write ? 0020 : 0040))) {
+    if (account && process_egid() == account->gid && (mode & (write ? 0020 : 0040))) {
         return 1;
     }
     return (mode & (write ? 0002 : 0004)) != 0;
@@ -506,7 +507,8 @@ int kfs3_pseudo_read(const char* absolute, u32 offset, void* buffer, u32 capacit
     } else if (p.kind == PSEUDO_PROC_FILE) {
         if (p.file == 1) {
             u32 ticks = process_ticks();
-            length = (u32)snprintf(scratch, sizeof(scratch), "%u.%02u\n", ticks / 50, (ticks % 50) * 2);
+            length = (u32)snprintf(
+                scratch, sizeof(scratch), "%u.%02u\n", ticks / TIMER_HZ, (ticks % TIMER_HZ) * TIMER_TICK_MS);
         } else if (p.file == 2) {
             memory_stats_t m = memory_stats();
             length = (u32)snprintf(

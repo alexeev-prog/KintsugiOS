@@ -11,8 +11,8 @@ static const char* modes[] = { "1024 x 768 - compact", "1280 x 800 - default", "
                                "1920 x 1200 - WUXGA" };
 /* Indices must match framebuffer_theme(): 0 Classic, 1 Ocean, 2 Amber,
  * 3 Forest, 4 Sakura, 5 Mono (default). */
-static const char* themes[] = { "Classic", "Ocean", "Amber", "Forest", "Sakura", "Mono (dark minimal)",
-                                "Light", "Dark", "Borland" };
+static const char* themes[] = { "Classic", "Ocean", "Amber",  "Forest", "Sakura", "Mono (dark minimal)",
+                                "Light",   "Dark",  "Borland" };
 static const char* fonts[] = { "Classic", "Thin compact", "Bold terminal" };
 static const char* scales[] = { "Small cells", "Normal cells", "Large cells" };
 static const char* font_sizes[] = { "75% compact", "100% normal", "125% large", "150% extra large" };

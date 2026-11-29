@@ -29,5 +29,6 @@ enum {
     KOS_SYS_SYNC,
     KOS_SYS_KILL
 };
+
 #define KOS_SYS_WAITPID 94 /* ebx pid, ecx int*status, edx options */
 #endif

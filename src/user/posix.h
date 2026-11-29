@@ -34,8 +34,7 @@ static inline gid_t getgid(void) {
  * honoured, and the child exit code is reported through *status. */
 static inline pid_t waitpid(pid_t pid, int* status, int options) {
     int child_status = 0;
-    int result = (int)syscall(KOS_SYS_WAITPID, (u32)pid, (u32)(status ? &child_status : 0),
-                              (u32)options, 0);
+    int result = (int)syscall(KOS_SYS_WAITPID, (u32)pid, (u32)(status ? &child_status : 0), (u32)options, 0);
     if (result < 0) {
         return -1;
     }

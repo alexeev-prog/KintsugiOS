@@ -1,15 +1,15 @@
 #include "apic.h"
 
+#include "../drivers/lowlevel_io.h"
 #include "../kernel/log.h"
 #include "../kklibc/stdio.h"
-#include "../drivers/lowlevel_io.h"
 #include "../mm/memory.h"
 #include "isr.h"
 
 /* UP LAPIC timer implementation is kept for future work. Define
  * KOS_APIC_ENABLE=1 to experiment with it; the default is the proven PIC. */
 #ifndef KOS_APIC_ENABLE
-#define KOS_APIC_ENABLE 1
+#    define KOS_APIC_ENABLE 1
 #endif
 
 /* LAPIC register offsets (32-bit MMIO). */
@@ -29,7 +29,7 @@
 #define APIC_TIMER_VECTOR 48 /* dedicated vector, no PIC IRQ0 collision */
 
 #ifndef KOS_APIC_TIMER
-#define KOS_APIC_TIMER 0
+#    define KOS_APIC_TIMER 0
 #endif
 
 #if KOS_APIC_ENABLE
@@ -88,8 +88,7 @@ static u32 apic_base_msr(void) {
 }
 
 static void apic_enable_msr(u32 base) {
-    __asm__ volatile(
-        "wrmsr" : : "a"((base & 0xfffff000u) | APIC_ENABLE), "d"(0), "c"(APIC_MSR_BASE));
+    __asm__ volatile("wrmsr" : : "a"((base & 0xfffff000u) | APIC_ENABLE), "d"(0), "c"(APIC_MSR_BASE));
 }
 #endif
 
@@ -126,10 +125,10 @@ int apic_init(void) {
     log_event("DEBUG", "apic", "probe=%x", probe_id);
     lapic = (volatile u32*)apic_window;
 
-#if !KOS_APIC_TIMER
+#    if !KOS_APIC_TIMER
     log_event("INFO", "apic", "LAPIC detected; timer disabled by KOS_APIC_TIMER=0");
     return 0;
-#else
+#    else
     apic_write(APIC_REG_SPURIOUS, 0x2fu | (1u << 8));
     log_event("DEBUG", "apic", "spurious written");
     apic_write(APIC_REG_LVT_TIMER, APIC_LVT_MASKED);
@@ -162,6 +161,6 @@ int apic_init(void) {
     apic_ready = 1;
     printf("[cpu] LAPIC id=%u ver=%u timer=%u Hz (PIC IRQ0 masked)\n", apic_id(), apic_version(), 50);
     return 1;
-#endif
+#    endif
 #endif
 }

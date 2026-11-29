@@ -26,6 +26,14 @@ typedef struct {
     u32 desktop, selection, success, warning, error;
     int flat;
     int bright_icons;
+    /* 1 = Aqua style: capsules, gloss, rounded window corners. 0 = legacy
+     * beveled rectangles. Primitives branch on this flag only, so every
+     * application picks up the new look without touching its layout. */
+    int aqua;
+    /* 1 = Mac OS X 10.6 "Snow Leopard" details on top of Aqua: unified light
+     * chrome, glossy traffic lights, blue scroll bars with arrow buttons and
+     * the 3D Dock shelf. Apps never test this; primitives do. */
+    int snow;
 } gui_theme_t;
 
 extern gui_theme_t gui_theme;
@@ -42,14 +50,25 @@ enum {
     GUI_THEME_LIGHT,
     GUI_THEME_DARK,
     GUI_THEME_BORLAND,
+    GUI_THEME_AQUA,
+    GUI_THEME_GRAPHITE_AQUA,
+    GUI_THEME_SNOW_LEO,
+    GUI_THEME_LION,
     GUI_THEME_COUNT
 };
 
 void gfx_theme_set(int id);
 int gfx_theme_id(void);
+/* Canonical display name of a theme id (never NULL). */
+const char* gfx_theme_name(int id);
+/* Read-only access to a theme's palette without switching the active one. */
+const gui_theme_t* gfx_theme_at(int id);
 /* Font face weight: synthesized bold from the 5x7 bitmaps when enabled. */
 void gfx_font_set_bold(int enabled);
 int gfx_font_bold(void);
+/* Bilinear smoothing for the 2x face: softer edges, same 12 px grid. */
+void gfx_font_set_smooth(int enabled);
+int gfx_font_smooth(void);
 
 #define GFX_FACE (gui_theme.face)
 #define GFX_SHADOW (gui_theme.shadow)
@@ -72,6 +91,12 @@ void gfx_blit(
 /* Source-over alpha compositing. Source pixels are 0xAARRGGBB. */
 void gfx_blit_rgba(
     gfx_surface* destination, int x, int y, const gfx_surface* source, int sx, int sy, int width, int height);
+/* Blit a window surface with anti-aliased rounded corners: corner pixels are
+ * blended over whatever the desktop already shows. */
+void gfx_blit_round(gfx_surface* destination, int x, int y, const gfx_surface* source, int radius);
+/* Mirrored, fading copy of the bottom `height` rows: the Dock reflection. */
+void gfx_blit_flip_fade(
+    gfx_surface* destination, int x, int y, const gfx_surface* source, int height, unsigned strength);
 void gfx_blit_scale(
     gfx_surface* destination,
     int x,
@@ -84,6 +109,10 @@ void gfx_blit_scale(
     int num,
     int den);
 void gfx_text(gfx_surface* surface, int x, int y, const char* text, u32 foreground, u32 background);
+/* Compact 1x face (6 px advance, 8 px cell) for dense chrome: status bars,
+ * tray readouts and list meta columns. */
+void gfx_text_small(gfx_surface* surface, int x, int y, const char* text, u32 foreground, u32 background);
+int gfx_text_small_width(const char* text);
 void gfx_text_scaled(
     gfx_surface* surface, int x, int y, const char* text, u32 foreground, u32 background, int num, int den);
 void gfx_text_clipped(
@@ -103,6 +132,29 @@ int gfx_text_width(const char* text);
 void gfx_bevel(gfx_surface* surface, int x, int y, int width, int height, int raised);
 /* Integer-only vertical gradient (no FPU in the GUI build). */
 void gfx_gradient_v(gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom);
+/* Anti-aliased rounded rectangle (filled / 1px frame / gradient fill).
+ * Radius is clamped to half of the shorter side; corners use 4x4 coverage. */
+void gfx_round_rect(gfx_surface* surface, int x, int y, int width, int height, int radius, u32 color);
+void gfx_round_frame(gfx_surface* surface, int x, int y, int width, int height, int radius, u32 color);
+void gfx_round_gradient(
+    gfx_surface* surface, int x, int y, int width, int height, int radius, u32 top, u32 bottom);
+/* Same gradient with only the top corners rounded: a window title bar. */
+void gfx_round_top_gradient(
+    gfx_surface* surface, int x, int y, int width, int height, int radius, u32 top, u32 bottom);
+/* Capsule (fully rounded) control body with the Aqua gloss band. */
+void gfx_capsule(gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom, u32 border);
+/* Soft drop shadow blended into an opaque destination surface. */
+void gfx_soft_shadow(gfx_surface* surface, int x, int y, int width, int height, int radius, int depth);
+/* Text with a one-pixel drop shadow: the embossed Aqua label. */
+void gfx_text_shadow(
+    gfx_surface* surface, int x, int y, const char* text, u32 foreground, u32 shadow, int offset);
+/* Integer source-over blend of two opaque colours (alpha 0..255). */
+u32 gfx_blend(u32 destination, u32 source, unsigned alpha);
+/* Tint a rectangle toward `color` by `alpha` (used for gloss and reflections). */
+void gfx_tint(gfx_surface* surface, int x, int y, int width, int height, u32 color, unsigned alpha);
+/* Anti-aliased disk and ring: icon bodies, radio buttons, status lamps. */
+void gfx_disc(gfx_surface* surface, int cx, int cy, int radius, u32 color);
+void gfx_ring(gfx_surface* surface, int cx, int cy, int radius, int thickness, u32 color);
 void gfx_groupbox(gfx_surface* surface, int x, int y, int width, int height, const char* label);
 void gfx_slider(
     gfx_surface* surface, int x, int y, int width, int height, int value, int maximum, int active);

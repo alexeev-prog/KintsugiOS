@@ -1,5 +1,6 @@
 #include "audio.h"
 
+#include "../cpu/timer.h"
 #include "../kernel/log.h"
 #include "lowlevel_io.h"
 
@@ -157,7 +158,7 @@ static void speaker_tone(u32 frequency, u32 milliseconds) {
     port_byte_out(0x42, (u8)divisor);
     port_byte_out(0x42, (u8)(divisor >> 8));
     port_byte_out(0x61, port_byte_in(0x61) | 3);
-    spk_remaining = milliseconds / 20 + 1;
+    spk_remaining = milliseconds / TIMER_TICK_MS + 1;
 }
 
 /* ---- public API ---- */
@@ -244,7 +245,7 @@ void audio_tone_inst(u32 frequency, u32 milliseconds, u32 instrument) {
         opl2_setup_channel(c, &insts[instrument], 1);
         opl2_key(c, frequency, 1);
         voice[c].active = 1;
-        voice[c].remaining = milliseconds / 20 + 1;
+        voice[c].remaining = milliseconds / TIMER_TICK_MS + 1;
         voice[c].channel = 1;
     } else {
         speaker_tone(frequency, milliseconds);

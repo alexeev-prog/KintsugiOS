@@ -1,8 +1,8 @@
 #ifndef KERNEL_DRIVERS_PCI_H
 #define KERNEL_DRIVERS_PCI_H
 
-#include "../kklibc/ctypes.h"
 #include "../../user/desktopabi.h"
+#include "../kklibc/ctypes.h"
 
 /* PCI local-bus configuration space via mechanism #1.
  * Enumeration is bounded (256 buses x 32 slots x 8 functions = 65536 probes)

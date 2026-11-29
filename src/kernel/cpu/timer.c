@@ -11,7 +11,7 @@ u32 tick = 0;
 static void timer_callback(registers_t regs) {
     tick++;
     audio_tick();
-    if (!(tick % 50)) {
+    if (!(tick % TIMER_HZ)) {
         terminal_get_state()->dirty = 1;
     }
     terminal_refresh();

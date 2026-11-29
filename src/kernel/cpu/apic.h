@@ -9,7 +9,7 @@
  * LAPIC instead of the PIT, while the PIT is still used for calibration and
  * audio. This is deliberately single-CPU: scheduler globals are not locked. */
 
-int apic_init(void);   /* returns 1 when the LAPIC timer owns vector 32 */
+int apic_init(void); /* returns 1 when the LAPIC timer owns vector 32 */
 void apic_eoi(void);
 int apic_active(void);
 unsigned apic_id(void);

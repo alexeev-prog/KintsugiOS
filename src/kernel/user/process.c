@@ -10,6 +10,7 @@
 #include "../../user/sysabi.h"
 #include "../../user/tuiabi.h"
 #include "../cpu/idt.h"
+#include "../cpu/timer.h"
 #include "../drivers/ata_pio.h"
 #include "../drivers/audio.h"
 #include "../drivers/framebuffer.h"
@@ -522,7 +523,7 @@ void process_tick(int user_mode) {
     ++boot_ticks;
     oom_check();
     process_wake(NULL); /* Terminal input waiters recheck after an IRQ/tick. */
-    rq_age();           /* promote starved ready tasks between priority levels */
+    rq_age(); /* promote starved ready tasks between priority levels */
     if (!current) {
         return;
     }
@@ -530,7 +531,9 @@ void process_tick(int user_mode) {
     if (user_mode && current->interrupted) {
         process_exit(current->status ? current->status : SIG_EXIT_INTERRUPTED);
     }
-    if (user_mode && current->ticks % 5 == 0) {
+    /* Preempt every 100 ms regardless of the timer rate: a 100 Hz tick must
+     * not double the context-switch rate and add input jitter. */
+    if (user_mode && current->ticks % (TIMER_HZ / 10) == 0) {
         schedule();
     }
 }
@@ -1535,8 +1538,7 @@ void syscall_dispatch(syscall_regs_t* r) {
                 r->eax = VFS_EINVAL;
                 return;
             }
-            r->eax =
-                gfxwm_blit((int)vals[0], (const u32*)vals[1], (int)vals[2], (int)vals[3], width, height);
+            r->eax = gfxwm_blit((int)vals[0], (const u32*)vals[1], (int)vals[2], (int)vals[3], width, height);
             return;
         }
         case KOS_SYS_GFX_WINDOW_TITLE: {
@@ -1891,7 +1893,7 @@ void syscall_dispatch(syscall_regs_t* r) {
         case KOS_SYS_SLEEP: {
             extern u32 tick;
             u32 ms = r->ebx > 10000 ? 10000 : r->ebx;
-            u32 deadline = tick + (ms + 19) / 20;
+            u32 deadline = tick + (ms + TIMER_TICK_MS - 1) / TIMER_TICK_MS;
             while (tick < deadline) {
                 current->state = WAITING;
                 schedule();
@@ -1924,7 +1926,7 @@ void syscall_dispatch(syscall_regs_t* r) {
             extern u32 tick;
             kos_desktop_info out = { fb->width,         fb->height,
                                      fb->available,     framebuffer_mode_index(),
-                                     tick / 50,         m.free_pages * 4,
+                                     tick / TIMER_HZ,   m.free_pages * 4,
                                      m.usable_kib,      0,
                                      keyboard_russian() };
             for (int i = 0; i < PROCESS_MAX; ++i) {

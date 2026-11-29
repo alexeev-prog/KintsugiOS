@@ -72,9 +72,8 @@ int atapi_read_block(u32 lba, void* buffer) {
     if (!atapi_ready || !buffer) {
         return -1;
     }
-    u8 cdb[ATAPI_CDB_SIZE] = { 0x28, 0,
-                              (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba,
-                              0, 0, 1, 0, 0, 0 };
+    u8 cdb[ATAPI_CDB_SIZE] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, 1, 0,
+                               0,    0 };
     port_byte_out(ATA_SECONDARY_DRIVE, atapi_drive);
     port_byte_out(ATA_SECONDARY_SECCNT, 0);
     port_byte_out(ATA_SECONDARY_LBALO, 0);

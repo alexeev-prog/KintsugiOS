@@ -330,8 +330,12 @@ int iso9660_init(void) {
     root_extent = have_joliet ? joliet_root_extent : pvd_root_extent;
     root_size = have_joliet ? joliet_root_size : pvd_root_size;
     mounted = 1;
-    log_event("INFO", "iso9660", "mounted %u blocks at /cd (%s)",
-              volume_blocks, have_joliet ? "Joliet" : "Level 1");
+    log_event(
+        "INFO",
+        "iso9660",
+        "mounted %u blocks at /cd (%s)",
+        volume_blocks,
+        have_joliet ? "Joliet" : "Level 1");
     return 1;
 }
 

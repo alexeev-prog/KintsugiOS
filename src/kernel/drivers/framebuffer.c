@@ -1,6 +1,7 @@
 #include "framebuffer.h"
 
 #include "../../user/desktopabi.h"
+#include "../cpu/timer.h"
 #include "../kklibc/stdio.h"
 #include "../kklibc/stdlib.h"
 #include "../mm/heap.h"
@@ -429,8 +430,8 @@ void framebuffer_cell(u32 x, u32 y, u8 glyph, u8 attr, int cursor) {
             bits |= (bits >> 1); /* bold terminal */
         }
         fb_mark_dirty(origin_x + x * cell_width, origin_y + y * cell_height + row, cell_width, 1);
-        volatile u32* pixels = fb_target() + (origin_y + y * cell_height + row) * info.width
-            + origin_x + x * cell_width;
+        volatile u32* pixels =
+            fb_target() + (origin_y + y * cell_height + row) * info.width + origin_x + x * cell_width;
         for (u32 col = 0; col < cell_width; ++col) {
             pixels[col] = cursor && row >= cell_height - 2      ? theme_colors[14]
                 : (bits & (1u << (11 - col * 12 / cell_width))) ? fg
@@ -496,7 +497,7 @@ void framebuffer_chrome(int russian, int scrolled) {
     static int last_russian = -1, last_scrolled = -1;
     static u32 last_generation, last_second = ~0u;
     extern u32 tick;
-    u32 seconds = tick / 50;
+    u32 seconds = tick / TIMER_HZ;
     if (last_russian == russian && last_scrolled == scrolled && last_generation == generation
         && last_second == seconds) {
         return;

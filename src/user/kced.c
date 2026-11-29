@@ -104,11 +104,16 @@ static int kced_find(const char* text, u32 length, const char* query, u32 from, 
 
 static const char* kced_language_name(int language) {
     switch (language) {
-        case SYN_C: return "C";
-        case SYN_ASM: return "ASM";
-        case SYN_SCRIPT: return "SHELL";
-        case SYN_CONFIG: return "CONFIG";
-        default: return "TEXT";
+        case SYN_C:
+            return "C";
+        case SYN_ASM:
+            return "ASM";
+        case SYN_SCRIPT:
+            return "SHELL";
+        case SYN_CONFIG:
+            return "CONFIG";
+        default:
+            return "TEXT";
     }
 }
 
@@ -250,8 +255,7 @@ int main(int argc, char** argv) {
         } else if (key == 19 || key == 1) { /* ^S / ^A: save / save as */
             char target[256];
             tui_copy(target, path, sizeof(target));
-            if ((key == 1 || !*target)
-                && !tui_prompt("Save as:", target, sizeof(target))) {
+            if ((key == 1 || !*target) && !tui_prompt("Save as:", target, sizeof(target))) {
                 continue;
             }
             if (!syscall(10, (u32)target, (u32)text, length, 0)) {
@@ -314,8 +318,8 @@ int main(int argc, char** argv) {
             } else {
                 status = "No undo left";
             }
-        } else if (key == TUI_PAGE_UP || key == TUI_PAGE_DOWN
-                   || key == TUI_SCROLL_UP || key == TUI_SCROLL_DOWN) {
+        } else if (
+            key == TUI_PAGE_UP || key == TUI_PAGE_DOWN || key == TUI_SCROLL_UP || key == TUI_SCROLL_DOWN) {
             u32 steps = (key == TUI_PAGE_UP || key == TUI_PAGE_DOWN) ? KCED_ROWS - 1 : 1;
             int down = (key == TUI_PAGE_DOWN || key == TUI_SCROLL_DOWN);
             while (steps--) {

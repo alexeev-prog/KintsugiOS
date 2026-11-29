@@ -1,5 +1,6 @@
 #include "kfs2.h"
 
+#include "../cpu/timer.h"
 #include "../drivers/ata_pio.h"
 #include "../kernel/log.h"
 #include "../kklibc/kklibc.h"
@@ -234,7 +235,7 @@ static int alloc_sectors(u32 count, u32* first) {
 
 static u32 current_stamp(void) {
     extern u32 tick;
-    return tick / 50;
+    return tick / TIMER_HZ;
 }
 
 static int stat_op(const char* p, vfs_stat_t* st) {

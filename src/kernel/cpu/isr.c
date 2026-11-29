@@ -176,7 +176,7 @@ void irq_handler(registers_t r) {
 
 void irq_install() {
     /* IRQ0: таймер */
-    init_timer(50);
+    init_timer(TIMER_HZ);
 
     /* IRQ1: клавиатура */
     init_keyboard();

@@ -19,7 +19,10 @@ typedef unsigned char u8;
 #define FIXUPS_MAX 128
 #define NAME_MAX 32
 
-enum { SEC_TEXT = 1, SEC_DATA = 2 };
+enum {
+    SEC_TEXT = 1,
+    SEC_DATA = 2
+};
 
 typedef struct {
     char name[NAME_MAX];
@@ -28,10 +31,11 @@ typedef struct {
 } symbol_t;
 
 typedef struct {
-    u32 field;     /* offset in the output image */
-    u32 section;   /* where the field lives */
+    u32 field; /* offset in the output image */
+    u32 section; /* where the field lives */
+    u32 line; /* source line, for "undefined label" diagnostics */
     char name[NAME_MAX];
-    int relative;  /* rel32 vs absolute imm32 */
+    int relative; /* rel32 vs absolute imm32 */
 } fixup_t;
 
 static char source[SRC_MAX];
@@ -44,6 +48,32 @@ static fixup_t fixups[FIXUPS_MAX];
 static u32 fixup_count;
 static int current_section = SEC_TEXT;
 static int assemble_error;
+/* Source line for diagnostics: "kasm: line 12: unknown mnemonic 'movl'". */
+static u32 current_line = 1;
+
+static void kasm_error(const char* message) {
+    if (assemble_error) {
+        return;
+    }
+    assemble_error = 1;
+    char buffer[160];
+    int n = snprintf(buffer, sizeof(buffer), "kasm: line %u: %s\n", current_line, message);
+    if (n > 0) {
+        write(1, buffer, (u32)n);
+    }
+}
+
+static void kasm_error_name(const char* prefix, const char* name) {
+    if (assemble_error) {
+        return;
+    }
+    assemble_error = 1;
+    char buffer[160];
+    int n = snprintf(buffer, sizeof(buffer), "kasm: line %u: %s '%s'\n", current_line, prefix, name);
+    if (n > 0) {
+        write(1, buffer, (u32)n);
+    }
+}
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -91,8 +121,8 @@ static int parse_number(const char* token) {
     while (*token) {
         int digit = *token >= '0' && *token <= '9' ? *token - '0'
             : lower((unsigned char)*token) >= 'a' && lower((unsigned char)*token) <= 'f'
-                ? lower((unsigned char)*token) - 'a' + 10
-                : -1;
+            ? lower((unsigned char)*token) - 'a' + 10
+            : -1;
         if (digit < 0 || digit >= base) {
             return sign * value;
         }
@@ -109,7 +139,7 @@ static void emit(u8 byte) {
     if (*length < capacity) {
         target[(*length)++] = byte;
     } else {
-        assemble_error = 1;
+        kasm_error("output section overflow");
     }
 }
 
@@ -139,7 +169,7 @@ static void add_symbol(const char* name) {
         }
     }
     if (symbol_count >= SYMBOLS_MAX) {
-        assemble_error = 1;
+        kasm_error("too many symbols");
         return;
     }
     symbol_t* s = &symbols[symbol_count++];
@@ -167,12 +197,13 @@ static void emit_reference(const char* name, int relative) {
     u32 field = here();
     emit32(0);
     if (fixup_count >= FIXUPS_MAX) {
-        assemble_error = 1;
+        kasm_error("too many label references");
         return;
     }
     fixup_t* f = &fixups[fixup_count++];
     f->field = field;
     f->section = current_section;
+    f->line = current_line;
     f->relative = relative;
     u32 n = 0;
     while (name[n] && n + 1 < NAME_MAX) {
@@ -248,6 +279,36 @@ static void assemble_line(char* line) {
         current_section = same(tokens[1], ".data") ? SEC_DATA : SEC_TEXT;
         return;
     }
+    if (same(mnemonic, ".text")) {
+        current_section = SEC_TEXT;
+        return;
+    }
+    if (same(mnemonic, ".data")) {
+        current_section = SEC_DATA;
+        return;
+    }
+    /* .align N pads the current section to an N-byte boundary (NOP in code). */
+    if ((same(mnemonic, "align") || same(mnemonic, ".align")) && count > 1) {
+        int boundary = parse_number(tokens[1]);
+        if (boundary < 1) {
+            boundary = 1;
+        }
+        if (boundary > 256) {
+            boundary = 256;
+        }
+        while (here() % (u32)boundary) {
+            emit(current_section == SEC_DATA ? 0 : 0x90);
+        }
+        return;
+    }
+    /* GNU-style size aliases for db/dw/dd. */
+    if (same(mnemonic, ".byte")) {
+        mnemonic = "db";
+    } else if (same(mnemonic, ".word")) {
+        mnemonic = "dw";
+    } else if (same(mnemonic, ".long")) {
+        mnemonic = "dd";
+    }
     if (same(mnemonic, "global") || same(mnemonic, "extern") || same(mnemonic, "bits")) {
         return; /* declarative; labels resolve without these */
     }
@@ -267,7 +328,8 @@ static void assemble_line(char* line) {
     }
     if (same(mnemonic, "dw") && count > 1) {
         u32 value = (u32)parse_number(tokens[1]);
-        emit((u8)value); emit((u8)(value >> 8));
+        emit((u8)value);
+        emit((u8)(value >> 8));
         return;
     }
     if (same(mnemonic, "dd") && count > 1) {
@@ -278,66 +340,118 @@ static void assemble_line(char* line) {
         }
         return;
     }
-    if (same(mnemonic, "nop")) { emit(0x90); return; }
-    if (same(mnemonic, "ret")) { emit(0xc3); return; }
-    if (same(mnemonic, "hlt")) { emit(0xf4); return; }
+    if (same(mnemonic, "nop")) {
+        emit(0x90);
+        return;
+    }
+    if (same(mnemonic, "ret")) {
+        emit(0xc3);
+        return;
+    }
+    if (same(mnemonic, "hlt")) {
+        emit(0xf4);
+        return;
+    }
     if (same(mnemonic, "int") && count > 1) {
-        emit(0xcd); emit((u8)parse_number(tokens[1]));
+        emit(0xcd);
+        emit((u8)parse_number(tokens[1]));
         return;
     }
     if (same(mnemonic, "push") && count > 1) {
         int r = reg32(tokens[1]);
-        if (r < 0) { assemble_error = 1; return; }
+        if (r < 0) {
+            assemble_error = 1;
+            return;
+        }
         emit((u8)(0x50 + r));
         return;
     }
     if (same(mnemonic, "pop") && count > 1) {
         int r = reg32(tokens[1]);
-        if (r < 0) { assemble_error = 1; return; }
+        if (r < 0) {
+            assemble_error = 1;
+            return;
+        }
         emit((u8)(0x58 + r));
         return;
     }
     if (same(mnemonic, "inc") && count > 1) {
         int r = reg32(tokens[1]);
-        if (r < 0) { assemble_error = 1; return; }
+        if (r < 0) {
+            assemble_error = 1;
+            return;
+        }
         emit((u8)(0x40 + r));
         return;
     }
     if (same(mnemonic, "dec") && count > 1) {
         int r = reg32(tokens[1]);
-        if (r < 0) { assemble_error = 1; return; }
+        if (r < 0) {
+            assemble_error = 1;
+            return;
+        }
         emit((u8)(0x48 + r));
         return;
     }
-    if (same(mnemonic, "jmp") && count > 1) { emit(0xe9); emit_reference(tokens[1], 1); return; }
-    if (same(mnemonic, "call") && count > 1) { emit(0xe8); emit_reference(tokens[1], 1); return; }
+    if (same(mnemonic, "jmp") && count > 1) {
+        emit(0xe9);
+        emit_reference(tokens[1], 1);
+        return;
+    }
+    if (same(mnemonic, "call") && count > 1) {
+        emit(0xe8);
+        emit_reference(tokens[1], 1);
+        return;
+    }
     static const char* const jumps[] = { "je", "jne", "jl", "jg", "jle", "jge", "ja", "jb" };
-    static const u8 jcc[8][2] = { { 0x0f, 0x84 }, { 0x0f, 0x85 }, { 0x0f, 0x8c }, { 0x0f, 0x8f },
-                                  { 0x0f, 0x8e }, { 0x0f, 0x8d }, { 0x0f, 0x87 }, { 0x0f, 0x82 } };
+    static const u8 jcc[8][2] = {
+        { 0x0f, 0x84 },
+        { 0x0f, 0x85 },
+        { 0x0f, 0x8c },
+        { 0x0f, 0x8f },
+        { 0x0f, 0x8e },
+        { 0x0f, 0x8d },
+        { 0x0f, 0x87 },
+        { 0x0f, 0x82 }
+    };
     for (int i = 0; i < 8; ++i) {
         if (same(mnemonic, jumps[i]) && count > 1) {
-            emit(jcc[i][0]); emit(jcc[i][1]);
+            emit(jcc[i][0]);
+            emit(jcc[i][1]);
             emit_reference(tokens[1], 1);
             return;
         }
     }
     if (same(mnemonic, "xor") && count > 2) {
         int dst = reg32(tokens[1]), src = reg32(tokens[2]);
-        if (dst < 0 || src < 0) { assemble_error = 1; return; }
+        if (dst < 0 || src < 0) {
+            assemble_error = 1;
+            return;
+        }
         emit_modrm_reg(src, dst, 0x31);
         return;
     }
-    if ((same(mnemonic, "mov") || same(mnemonic, "add") || same(mnemonic, "sub")
-         || same(mnemonic, "cmp") || same(mnemonic, "and") || same(mnemonic, "or")) && count > 2) {
+    if ((same(mnemonic, "mov") || same(mnemonic, "add") || same(mnemonic, "sub") || same(mnemonic, "cmp")
+         || same(mnemonic, "and") || same(mnemonic, "or"))
+        && count > 2) {
         int dst = reg32(tokens[1]);
-        if (dst < 0) { assemble_error = 1; return; }
+        if (dst < 0) {
+            assemble_error = 1;
+            return;
+        }
         int src = reg32(tokens[2]);
-        u8 regop = same(mnemonic, "add") ? 0x01 : same(mnemonic, "sub") ? 0x29
-            : same(mnemonic, "cmp") ? 0x39 : same(mnemonic, "and") ? 0x21
-            : same(mnemonic, "or") ? 0x09 : 0x89;
-        u8 immop = same(mnemonic, "add") ? 0x81 : same(mnemonic, "sub") ? 0x81
-            : same(mnemonic, "cmp") ? 0x81 : same(mnemonic, "and") ? 0x81
-            : same(mnemonic, "or") ? 0x81 : 0xb8;
+        u8 regop = same(mnemonic, "add") ? 0x01
+            : same(mnemonic, "sub")      ? 0x29
+            : same(mnemonic, "cmp")      ? 0x39
+            : same(mnemonic, "and")      ? 0x21
+            : same(mnemonic, "or")       ? 0x09
+                                         : 0x89;
+        u8 immop = same(mnemonic, "add") ? 0x81
+            : same(mnemonic, "sub")      ? 0x81
+            : same(mnemonic, "cmp")      ? 0x81
+            : same(mnemonic, "and")      ? 0x81
+            : same(mnemonic, "or")       ? 0x81
+                                         : 0xb8;
         if (src >= 0) {
             if (same(mnemonic, "mov")) {
                 emit_modrm_reg(src, dst, 0x89); /* mov dst, src */
@@ -361,7 +475,7 @@ static void assemble_line(char* line) {
         }
         return;
     }
-    assemble_error = 1; /* unknown mnemonic */
+    kasm_error_name("unknown mnemonic", mnemonic);
 }
 
 /* ------------------------------------------------------------------ output */
@@ -381,13 +495,21 @@ static int write_elf(const char* path, u32 entry) {
     u32 total = text_length + data_length;
     u8 head[84];
     memset(head, 0, sizeof(head));
-    head[0] = 0x7f; head[1] = 'E'; head[2] = 'L'; head[3] = 'F';
-    head[4] = 1; head[5] = 1; head[6] = 1;
-    head[16] = 2; head[18] = 3;
+    head[0] = 0x7f;
+    head[1] = 'E';
+    head[2] = 'L';
+    head[3] = 'F';
+    head[4] = 1;
+    head[5] = 1;
+    head[6] = 1;
+    head[16] = 2;
+    head[18] = 3;
     put32(head + 20, 1);
     put32(head + 24, entry);
     put32(head + 28, 52);
-    head[40] = 52; head[42] = 32; head[44] = 1;
+    head[40] = 52;
+    head[42] = 32;
+    head[44] = 1;
     u8* ph = head + 52;
     put32(ph, 1);
     put32(ph + 4, 84);
@@ -400,8 +522,7 @@ static int write_elf(const char* path, u32 entry) {
     int h = write(fd, head, sizeof(head));
     int t = h == (int)sizeof(head) ? (text_length ? write(fd, text, text_length) : 0) : -1;
     int d = t == (int)text_length && data_length ? write(fd, data, data_length) : 0;
-    int ok = h == (int)sizeof(head) && t == (int)text_length
-        && (!data_length || d == (int)data_length);
+    int ok = h == (int)sizeof(head) && t == (int)text_length && (!data_length || d == (int)data_length);
     if (!ok) {
         char line[128];
         int n = snprintf(line, sizeof(line), "kasm: write failed (%d/%d/%d)\n", h, t, d);
@@ -414,7 +535,7 @@ static int write_elf(const char* path, u32 entry) {
 int main(int argc, char** argv) {
     const char* banner = "KASM 0.1 - Kintsugi assembler (x86-32 ELF32)\n";
     write(1, banner, strlen(banner));
-    const char* input = 0, *output = 0;
+    const char *input = 0, *output = 0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) {
             output = argv[++i];
@@ -459,6 +580,7 @@ int main(int argc, char** argv) {
             *end = 0;
         }
         assemble_line(line);
+        ++current_line;
         line = newline ? end + 1 : end;
     }
     /* Pass 2: resolve label references. */
@@ -466,11 +588,12 @@ int main(int argc, char** argv) {
         fixup_t* f = &fixups[i];
         int symbol = find_symbol(f->name);
         if (symbol < 0) {
-            assemble_error = 1;
+            current_line = f->line ? f->line : current_line;
+            kasm_error_name("undefined label", f->name);
             break;
         }
-        u32 target = 0x40000000u + symbols[symbol].offset
-            + (symbols[symbol].section == SEC_DATA ? text_length : 0);
+        u32 target =
+            0x40000000u + symbols[symbol].offset + (symbols[symbol].section == SEC_DATA ? text_length : 0);
         u32 field = f->field;
         u32 value = f->relative ? target - (0x40000000u + field + 4) : target;
         u8* image = f->section == SEC_DATA ? data : text;
@@ -495,8 +618,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     char line_buffer[128];
-    int n = snprintf(line_buffer, sizeof(line_buffer), "wrote %s (%u+%u bytes)\n", output,
-                     text_length, data_length);
+    int n = snprintf(
+        line_buffer, sizeof(line_buffer), "wrote %s (%u+%u bytes)\n", output, text_length, data_length);
     write(1, line_buffer, (u32)n);
     return 0;
 }

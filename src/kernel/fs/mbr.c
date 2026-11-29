@@ -67,7 +67,13 @@ int mbr_detect_and_select(void) {
     if (block_set_partition(e->lba, e->sectors)) {
         return 0;
     }
-    log_event("INFO", "mbr", "partition %u type 0x%x at LBA %u (%u sectors)",
-              (unsigned)best + 1, (unsigned)e->type, e->lba, e->sectors);
+    log_event(
+        "INFO",
+        "mbr",
+        "partition %u type 0x%x at LBA %u (%u sectors)",
+        (unsigned)best + 1,
+        (unsigned)e->type,
+        e->lba,
+        e->sectors);
     return 1;
 }

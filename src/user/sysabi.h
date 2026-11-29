@@ -9,11 +9,16 @@
 
 static inline const char* kos_state_name(unsigned int state) {
     switch (state) {
-        case KOS_PROC_READY: return "ready";
-        case KOS_PROC_RUNNING: return "run";
-        case KOS_PROC_WAITING: return "wait";
-        case KOS_PROC_ZOMBIE: return "zombie";
-        default: return "-";
+        case KOS_PROC_READY:
+            return "ready";
+        case KOS_PROC_RUNNING:
+            return "run";
+        case KOS_PROC_WAITING:
+            return "wait";
+        case KOS_PROC_ZOMBIE:
+            return "zombie";
+        default:
+            return "-";
     }
 }
 

@@ -13,9 +13,18 @@ VNC ?= :0
 # TCG performance: expose a modern i386 feature set to the guest so QEMU's
 # translator can use more host instructions per guest instruction.
 QEMU_CPU ?= max
-QEMU_FLAGS ?= -cpu $(QEMU_CPU) -smp 1 -no-reboot
+# TCG tuning: a 512 MB translation cache stops QEMU from re-translating the
+# hot GUI loops, which is where most of the perceived lag comes from. KVM is
+# opt-in only (make ... ACCEL=kvm): it produced user faults on some hosts.
+ACCEL ?= tcg
+ifeq ($(ACCEL),kvm)
+QEMU_ACCEL ?= -accel kvm
+else
+QEMU_ACCEL ?= -accel tcg,tb-size=512
+endif
+QEMU_FLAGS ?= -cpu $(QEMU_CPU) -smp 1 -no-reboot $(QEMU_ACCEL)
 AUDIO_FLAGS ?= -audiodev driver=sdl,id=kos-audio -device adlib,audiodev=kos-audio -machine pcspk-audiodev=kos-audio
-MEMORY ?= 128
+MEMORY ?= 256
 VGA ?= std
 BIN_DIR := bin
 DISKIMG_DIR := diskimgs

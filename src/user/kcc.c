@@ -48,6 +48,8 @@ typedef enum {
     TK_MINUS,
     TK_STAR,
     TK_SLASH,
+    TK_PERCENT,
+    TK_NOT,
     TK_ASSIGN,
     TK_EQ,
     TK_NE,
@@ -71,8 +73,38 @@ typedef enum {
 typedef struct {
     token_kind kind;
     int value;
+    int line;
     char text[32];
 } token;
+
+/* Line tracking turns "unknown identifier" into a message the user can act
+ * on. The compiler reports the first error and stops, like a small tcc. */
+static int compile_error;
+static int current_line = 1;
+
+static void kcc_error_name(const char* prefix, const char* name) {
+    if (compile_error) {
+        return;
+    }
+    compile_error = 1;
+    char buffer[128];
+    int n = snprintf(buffer, sizeof(buffer), "kcc: line %d: %s '%s'\n", current_line, prefix, name);
+    if (n > 0) {
+        write(2, buffer, (u32)n);
+    }
+}
+
+static void kcc_error(const char* message) {
+    if (compile_error) {
+        return;
+    }
+    compile_error = 1;
+    char buffer[128];
+    int n = snprintf(buffer, sizeof(buffer), "kcc: line %d: %s\n", current_line, message);
+    if (n > 0) {
+        write(2, buffer, (u32)n);
+    }
+}
 
 static char source[SOURCE_MAX];
 static u32 source_length, source_cursor;
@@ -89,6 +121,9 @@ static void skip_space(void) {
     while (source_cursor < source_length) {
         char c = source[source_cursor];
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (c == '\n') {
+                ++current_line;
+            }
             ++source_cursor;
         } else if (c == '/' && source_cursor + 1 < source_length && source[source_cursor + 1] == '/') {
             while (source_cursor < source_length && source[source_cursor] != '\n') {
@@ -113,6 +148,7 @@ static token next_token(void) {
     token t;
     memset(&t, 0, sizeof(t));
     skip_space();
+    t.line = current_line;
     if (source_cursor >= source_length) {
         t.kind = TK_EOF;
         return t;
@@ -123,8 +159,13 @@ static token next_token(void) {
         int value = source_cursor < source_length ? (unsigned char)source[source_cursor++] : 0;
         if (value == '\\' && source_cursor < source_length) {
             char escaped = source[source_cursor++];
-            value = escaped == 'n' ? '\n' : escaped == 't' ? '\t' : escaped == 'r' ? '\r'
-                : escaped == '0' ? 0 : escaped == '\\' ? '\\' : escaped == '\'' ? '\'' : escaped;
+            value = escaped == 'n' ? '\n'
+                : escaped == 't'   ? '\t'
+                : escaped == 'r'   ? '\r'
+                : escaped == '0'   ? 0
+                : escaped == '\\'  ? '\\'
+                : escaped == '\''  ? '\''
+                                   : escaped;
         }
         if (source_cursor < source_length && source[source_cursor] == '\'') {
             ++source_cursor;
@@ -136,13 +177,17 @@ static token next_token(void) {
     if (c == '"') {
         /* String literal: decode escapes into the token text (bounded). */
         u32 n = 0;
-        while (source_cursor < source_length && source[source_cursor] != '"'
-               && n + 1 < sizeof(t.text)) {
+        while (source_cursor < source_length && source[source_cursor] != '"' && n + 1 < sizeof(t.text)) {
             char ch = source[source_cursor++];
             if (ch == '\\' && source_cursor < source_length) {
                 char escaped = source[source_cursor++];
-                ch = escaped == 'n' ? '\n' : escaped == 't' ? '\t' : escaped == 'r' ? '\r'
-                   : escaped == '0' ? 0 : escaped == '\\' ? '\\' : escaped == '"' ? '"' : escaped;
+                ch = escaped == 'n'   ? '\n'
+                    : escaped == 't'  ? '\t'
+                    : escaped == 'r'  ? '\r'
+                    : escaped == '0'  ? 0
+                    : escaped == '\\' ? '\\'
+                    : escaped == '"'  ? '"'
+                                      : escaped;
             }
             t.text[n++] = ch;
         }
@@ -218,17 +263,42 @@ static token next_token(void) {
                 t.kind = TK_MINUS;
             }
             break;
-        case '*': t.kind = TK_STAR; break;
-        case '/': t.kind = TK_SLASH; break;
-        case '&': t.kind = TK_AMP; break;
-        case '(' : t.kind = TK_LPAREN; break;
-        case ')': t.kind = TK_RPAREN; break;
-        case '{': t.kind = TK_LBRACE; break;
-        case '}': t.kind = TK_RBRACE; break;
-        case '[': t.kind = TK_LBRACK; break;
-        case ']': t.kind = TK_RBRACK; break;
-        case ';': t.kind = TK_SEMI; break;
-        case ',': t.kind = TK_COMMA; break;
+        case '*':
+            t.kind = TK_STAR;
+            break;
+        case '/':
+            t.kind = TK_SLASH;
+            break;
+        case '%':
+            t.kind = TK_PERCENT;
+            break;
+        case '&':
+            t.kind = TK_AMP;
+            break;
+        case '(':
+            t.kind = TK_LPAREN;
+            break;
+        case ')':
+            t.kind = TK_RPAREN;
+            break;
+        case '{':
+            t.kind = TK_LBRACE;
+            break;
+        case '}':
+            t.kind = TK_RBRACE;
+            break;
+        case '[':
+            t.kind = TK_LBRACK;
+            break;
+        case ']':
+            t.kind = TK_RBRACK;
+            break;
+        case ';':
+            t.kind = TK_SEMI;
+            break;
+        case ',':
+            t.kind = TK_COMMA;
+            break;
         case '=':
             if (source_cursor < source_length && source[source_cursor] == '=') {
                 ++source_cursor;
@@ -241,6 +311,8 @@ static token next_token(void) {
             if (source_cursor < source_length && source[source_cursor] == '=') {
                 ++source_cursor;
                 t.kind = TK_NE;
+            } else {
+                t.kind = TK_NOT;
             }
             break;
         case '<':
@@ -259,7 +331,9 @@ static token next_token(void) {
                 t.kind = TK_GT;
             }
             break;
-        default: t.kind = TK_EOF; break; /* unknown byte terminates parsing */
+        default:
+            t.kind = TK_EOF;
+            break; /* unknown byte terminates parsing */
     }
     return t;
 }
@@ -295,7 +369,6 @@ static u8 code[CODE_MAX];
 static u32 code_length;
 static u32 patch_offsets[PATCH_MAX];
 static u32 patch_count;
-static int compile_error;
 
 static void emit8(u8 byte) {
     if (code_length < CODE_MAX) {
@@ -371,12 +444,16 @@ static void patch_jump(u32 field, u32 target) {
  */
 static void emit_prologue(int locals) {
     emit8(0x55);
-    emit8(0x89); emit8(0xe5);
-    emit8(0x83); emit8(0xec); emit8((u8)(locals * 4));
+    emit8(0x89);
+    emit8(0xe5);
+    emit8(0x83);
+    emit8(0xec);
+    emit8((u8)(locals * 4));
 }
 
 static void emit_epilogue(void) {
-    emit8(0x89); emit8(0xec);
+    emit8(0x89);
+    emit8(0xec);
     emit8(0x5d);
     emit8(0xc3);
 }
@@ -386,29 +463,58 @@ static void emit_push_imm(int value) {
     emit32((u32)value);
 }
 
-static void emit_push_eax(void) { emit8(0x50); }
-static void emit_pop_eax(void) { emit8(0x58); }
-static void emit_pop_ecx(void) { emit8(0x59); }
+static void emit_push_eax(void) {
+    emit8(0x50);
+}
+
+static void emit_pop_eax(void) {
+    emit8(0x58);
+}
+
+static void emit_pop_ecx(void) {
+    emit8(0x59);
+}
 
 static void emit_binary(int kind) {
     emit_pop_ecx();
     emit_pop_eax();
     if (kind == TK_PLUS) {
-        emit8(0x01); emit8(0xc8);
+        emit8(0x01);
+        emit8(0xc8);
     } else if (kind == TK_MINUS) {
-        emit8(0x29); emit8(0xc8);
+        emit8(0x29);
+        emit8(0xc8);
     } else if (kind == TK_STAR) {
-        emit8(0xaf); emit8(0xc1);
+        emit8(0xaf);
+        emit8(0xc1);
     } else if (kind == TK_SLASH) {
-        emit8(0x99); emit8(0xf7); emit8(0xf9);
-    } else if (kind == TK_EQ || kind == TK_NE || kind == TK_LT || kind == TK_LE || kind == TK_GT
-               || kind == TK_GE) {
+        emit8(0x99);
+        emit8(0xf7);
+        emit8(0xf9);
+    } else if (kind == TK_PERCENT) {
+        /* cdq; idiv ecx; mov eax, edx - the remainder of the same division. */
+        emit8(0x99);
+        emit8(0xf7);
+        emit8(0xf9);
+        emit8(0x89);
+        emit8(0xd0);
+    } else if (
+        kind == TK_EQ || kind == TK_NE || kind == TK_LT || kind == TK_LE || kind == TK_GT || kind == TK_GE) {
         static const u8 setcc[6] = { 0x94, 0x95, 0x9c, 0x9e, 0x9f, 0x9d };
-        int index = kind == TK_EQ ? 0 : kind == TK_NE ? 1 : kind == TK_LT ? 2
-            : kind == TK_LE ? 3 : kind == TK_GT ? 4 : 5;
-        emit8(0x39); emit8(0xc8);
-        emit8(0x0f); emit8(setcc[index]); emit8(0xc0);
-        emit8(0x0f); emit8(0xb6); emit8(0xc0);
+        int index = kind == TK_EQ ? 0
+            : kind == TK_NE       ? 1
+            : kind == TK_LT       ? 2
+            : kind == TK_LE       ? 3
+            : kind == TK_GT       ? 4
+                                  : 5;
+        emit8(0x39);
+        emit8(0xc8);
+        emit8(0x0f);
+        emit8(setcc[index]);
+        emit8(0xc0);
+        emit8(0x0f);
+        emit8(0xb6);
+        emit8(0xc0);
     }
     emit_push_eax();
 }
@@ -483,7 +589,9 @@ static void emit_literal_write(const char* text, u32 length) {
     emit_string_chunk(text, length);
     emit_push_imm(1);
     emit_builtin_call(1); /* write */
-    emit8(0x83); emit8(0xc4); emit8(12);
+    emit8(0x83);
+    emit8(0xc4);
+    emit8(12);
 }
 
 static void emit_builtin_call(int builtin) {
@@ -539,19 +647,25 @@ static int declare_local(const char* name) {
 static void emit_local_store(int index) {
     u32 displacement = (u32)(-(int)((index + 1) * 4));
     emit_pop_eax();
-    emit8(0x89); emit8(0x85); emit32(displacement);
+    emit8(0x89);
+    emit8(0x85);
+    emit32(displacement);
 }
 
 static void emit_local_load(int index) {
     u32 displacement = (u32)(-(int)((index + 1) * 4));
-    emit8(0x8b); emit8(0x85); emit32(displacement);
+    emit8(0x8b);
+    emit8(0x85);
+    emit32(displacement);
     emit_push_eax();
 }
 
 /* Address of a local, for `&x` and for `*p = value`. */
 static void emit_local_address(int index) {
     u32 displacement = (u32)(-(int)((index + 1) * 4));
-    emit8(0x8d); emit8(0x85); emit32(displacement);
+    emit8(0x8d);
+    emit8(0x85);
+    emit32(displacement);
     emit_push_eax();
 }
 
@@ -602,7 +716,8 @@ static void parse_printf(void) {
             parse_expression();
             emit_pop_eax();
             if (conversion == 'd' || conversion == 'u' || conversion == 'x') {
-                emit8(0xbe); emit32(conversion == 'x' ? 16u : 10u); /* mov esi, base */
+                emit8(0xbe);
+                emit32(conversion == 'x' ? 16u : 10u); /* mov esi, base */
                 emit_builtin_call(5);
             } else if (conversion == 'c') {
                 emit_builtin_call(0);
@@ -642,7 +757,7 @@ static void parse_call_suffix(token name) {
     }
     accept(TK_RPAREN);
     if (builtin < 0 || call_count >= KCC_CALLS) {
-        compile_error = 1;
+        kcc_error_name("unknown function", name.text);
         emit_push_imm(0);
         return;
     }
@@ -651,12 +766,37 @@ static void parse_call_suffix(token name) {
     call_targets[call_count] = (u8)builtin;
     ++call_count;
     if (arguments) {
-        emit8(0x83); emit8(0xc4); emit8((u8)(arguments * 4)); /* add esp, imm8 */
+        emit8(0x83);
+        emit8(0xc4);
+        emit8((u8)(arguments * 4)); /* add esp, imm8 */
     }
 }
 
 static void parse_factor(void) {
     token t = take();
+    if (t.kind == TK_MINUS) {
+        /* Unary minus: negate the operand pushed by the recursive call. */
+        parse_factor();
+        emit_pop_eax();
+        emit8(0xf7);
+        emit8(0xd8); /* neg eax */
+        emit_push_eax();
+        return;
+    }
+    if (t.kind == TK_NOT) {
+        parse_factor();
+        emit_pop_eax();
+        emit8(0x85);
+        emit8(0xc0); /* test eax, eax */
+        emit8(0x0f);
+        emit8(0x94);
+        emit8(0xc0); /* sete al */
+        emit8(0x0f);
+        emit8(0xb6);
+        emit8(0xc0); /* movzx eax, al */
+        emit_push_eax();
+        return;
+    }
     if (t.kind == TK_NUM) {
         emit_push_imm(t.value);
     } else if (t.kind == TK_STRING) {
@@ -666,7 +806,7 @@ static void parse_factor(void) {
         token name = take();
         int index = name.kind == TK_IDENT ? find_local(name.text) : -1;
         if (index < 0) {
-            compile_error = 1;
+            kcc_error_name("undeclared variable", name.text);
             emit_push_imm(0);
         } else {
             emit_local_address(index);
@@ -675,40 +815,45 @@ static void parse_factor(void) {
         /* *pointer -> pop address, load [address], push value */
         parse_factor();
         emit_pop_eax();
-        emit8(0x8b); emit8(0x00);
+        emit8(0x8b);
+        emit8(0x00);
         emit_push_eax();
     } else if (t.kind == TK_IDENT && peek().kind == TK_LPAREN) {
         parse_call_suffix(t);
     } else if (t.kind == TK_IDENT) {
         int index = find_local(t.text);
         if (index < 0) {
-            compile_error = 1;
+            kcc_error_name("undeclared variable", t.text);
             emit_push_imm(0);
         } else if (peek().kind == TK_INC || peek().kind == TK_DEC) {
             /* postfix i++ / i--: push old value, then update the local */
             int op = take().kind;
             u32 disp = (u32)(-(int)((index + 1) * 4));
-            emit8(0x8b); emit8(0x85); emit32(disp);
+            emit8(0x8b);
+            emit8(0x85);
+            emit32(disp);
             emit_push_eax();
             emit8(op == TK_INC ? 0x40 : 0x48);
-            emit8(0x89); emit8(0x85); emit32(disp);
+            emit8(0x89);
+            emit8(0x85);
+            emit32(disp);
         } else {
             emit_local_load(index);
         }
     } else if (t.kind == TK_LPAREN) {
         parse_expression();
         if (!accept(TK_RPAREN)) {
-            compile_error = 1;
+            kcc_error("expected ')'");
         }
     } else {
-        compile_error = 1;
+        kcc_error("expected an expression");
         emit_push_imm(0);
     }
 }
 
 static void parse_term(void) {
     parse_factor();
-    while (peek().kind == TK_STAR || peek().kind == TK_SLASH) {
+    while (peek().kind == TK_STAR || peek().kind == TK_SLASH || peek().kind == TK_PERCENT) {
         int op = take().kind;
         parse_factor();
         emit_binary(op);
@@ -717,9 +862,8 @@ static void parse_term(void) {
 
 static void parse_expression(void) {
     parse_term();
-    while (peek().kind == TK_PLUS || peek().kind == TK_MINUS || peek().kind == TK_EQ
-           || peek().kind == TK_NE || peek().kind == TK_LT || peek().kind == TK_LE
-           || peek().kind == TK_GT || peek().kind == TK_GE) {
+    while (peek().kind == TK_PLUS || peek().kind == TK_MINUS || peek().kind == TK_EQ || peek().kind == TK_NE
+           || peek().kind == TK_LT || peek().kind == TK_LE || peek().kind == TK_GT || peek().kind == TK_GE) {
         int op = take().kind;
         parse_term();
         emit_binary(op);
@@ -761,7 +905,8 @@ static void parse_statement(void) {
             emit_local_load(index < 0 ? 0 : index);
             emit_pop_ecx();
             emit_pop_eax();
-            emit8(0x89); emit8(0x01); /* mov [ecx], eax */
+            emit8(0x89);
+            emit8(0x01); /* mov [ecx], eax */
         }
         accept(TK_SEMI);
         return;
@@ -781,7 +926,8 @@ static void parse_statement(void) {
         if (has_condition) {
             parse_expression();
             emit_pop_eax();
-            emit8(0x85); emit8(0xc0);
+            emit8(0x85);
+            emit8(0xc0);
         }
         accept(TK_SEMI);
         u32 exit_patch = has_condition ? emit_jz() : 0;
@@ -810,13 +956,17 @@ static void parse_statement(void) {
         token name = take();
         int index = name.kind == TK_IDENT ? find_local(name.text) : -1;
         u32 disp = (u32)(-(int)((index < 0 ? 0 : index + 1) * 4));
-        emit8(0x8b); emit8(0x85); emit32(disp); /* mov eax,[ebp-disp] */
+        emit8(0x8b);
+        emit8(0x85);
+        emit32(disp); /* mov eax,[ebp-disp] */
         if (op == TK_INC) {
             emit8(0x40); /* inc eax */
         } else {
             emit8(0x48); /* dec eax */
         }
-        emit8(0x89); emit8(0x85); emit32(disp); /* mov [ebp-disp],eax */
+        emit8(0x89);
+        emit8(0x85);
+        emit32(disp); /* mov [ebp-disp],eax */
         accept(TK_SEMI);
         return;
     }
@@ -836,7 +986,8 @@ static void parse_statement(void) {
         parse_expression();
         accept(TK_RPAREN);
         emit_pop_eax();
-        emit8(0x85); emit8(0xc0); /* test eax, eax */
+        emit8(0x85);
+        emit8(0xc0); /* test eax, eax */
         u32 skip = emit_jz();
         parse_statement();
         u32 after = emit_jump(0xe9);
@@ -854,7 +1005,8 @@ static void parse_statement(void) {
         parse_expression();
         accept(TK_RPAREN);
         emit_pop_eax();
-        emit8(0x85); emit8(0xc0);
+        emit8(0x85);
+        emit8(0xc0);
         u32 skip = emit_jz();
         parse_statement();
         u32 back = emit_jump(0xe9);
@@ -868,8 +1020,11 @@ static void parse_statement(void) {
             parse_call_suffix(name); /* e.g. putchar('H'); */
         } else {
             int index = find_local(name.text);
+            if (index < 0) {
+                kcc_error_name("undeclared variable", name.text);
+            }
             if (!accept(TK_ASSIGN)) {
-                compile_error = 1;
+                kcc_error("expected '='");
             } else {
                 parse_expression();
                 emit_local_store(index < 0 ? 0 : index);
@@ -880,35 +1035,44 @@ static void parse_statement(void) {
     }
     /* Empty statement or unsupported construct: consume to keep progress. */
     take();
-    compile_error = 1;
+    kcc_error("unsupported statement");
 }
 
 /* ELF entry thunk, byte-for-byte equivalent to src/user/start.asm. */
 static void emit_start_thunk(void) {
-    emit8(0x8b); emit8(0x04); emit8(0x24);       /* mov eax,[esp]  (argc)  */
-    emit8(0x8b); emit8(0x54); emit8(0x24); emit8(0x04); /* mov edx,[esp+4] (argv) */
-    emit8(0x52);                                  /* push edx */
-    emit8(0x50);                                  /* push eax */
-    main_call_field = emit_jump(0xe8);            /* call main */
-    emit8(0x89); emit8(0xc3);                     /* mov ebx,eax */
-    emit8(0x31); emit8(0xc0);                     /* xor eax,eax (SYS_EXIT) */
-    emit8(0xcd); emit8(0x80);                     /* int 0x80 */
-    emit8(0x0f); emit8(0x0b);                     /* ud2 */
+    emit8(0x8b);
+    emit8(0x04);
+    emit8(0x24); /* mov eax,[esp]  (argc)  */
+    emit8(0x8b);
+    emit8(0x54);
+    emit8(0x24);
+    emit8(0x04); /* mov edx,[esp+4] (argv) */
+    emit8(0x52); /* push edx */
+    emit8(0x50); /* push eax */
+    main_call_field = emit_jump(0xe8); /* call main */
+    emit8(0x89);
+    emit8(0xc3); /* mov ebx,eax */
+    emit8(0x31);
+    emit8(0xc0); /* xor eax,eax (SYS_EXIT) */
+    emit8(0xcd);
+    emit8(0x80); /* int 0x80 */
+    emit8(0x0f);
+    emit8(0x0b); /* ud2 */
 }
 
 static void parse_program(void) {
     emit_start_thunk();
     if (!accept(TK_INT)) {
-        compile_error = 1;
+        kcc_error("expected 'int main()'");
         return;
     }
     if (peek().kind != TK_IDENT || strcmp(peek().text, "main")) {
-        compile_error = 1;
+        kcc_error("expected 'int main()'");
         return;
     }
     take();
     if (!accept(TK_LPAREN) || !accept(TK_RPAREN) || !accept(TK_LBRACE)) {
-        compile_error = 1;
+        kcc_error("expected '() {' after main");
         return;
     }
     u32 main_offset = code_length;
@@ -926,35 +1090,32 @@ static void parse_program(void) {
     /* Small syscall-backed libc, appended after main and patched into calls. */
     /* cdecl: the caller removes arguments with `add esp, imm8`, so every
      * thunk must end with a plain `ret` — `ret 4` would clean twice. */
-    static const u8 putchar_thunk[] = { 0x55, 0x89, 0xe5, 0xb8, 0x17, 0, 0, 0, 0xbb, 1, 0, 0, 0,
-                                        0x8d, 0x4d, 0x08, 0xba, 1, 0, 0, 0, 0xcd, 0x80, 0x5d,
-                                        0xc3 };
-    static const u8 write_thunk[] = { 0x8b, 0x5c, 0x24, 0x04, 0x8b, 0x4c, 0x24, 0x08,
-                                      0x8b, 0x54, 0x24, 0x0c, 0xb8, 0x17, 0, 0, 0, 0xcd, 0x80, 0xc3 };
+    static const u8 putchar_thunk[] = { 0x55, 0x89, 0xe5, 0xb8, 0x17, 0, 0, 0, 0xbb, 1,    0,    0,   0,
+                                        0x8d, 0x4d, 0x08, 0xba, 1,    0, 0, 0, 0xcd, 0x80, 0x5d, 0xc3 };
+    static const u8 write_thunk[] = { 0x8b, 0x5c, 0x24, 0x04, 0x8b, 0x4c, 0x24, 0x08, 0x8b, 0x54,
+                                      0x24, 0x0c, 0xb8, 0x17, 0,    0,    0,    0xcd, 0x80, 0xc3 };
     static const u8 sleep_thunk[] = { 0x8b, 0x5c, 0x24, 0x04, 0xb8, 0x34, 0, 0, 0, 0xcd, 0x80, 0xc3 };
     static const u8 exit_thunk[] = { 0x8b, 0x5c, 0x24, 0x04, 0x31, 0xc0, 0xcd, 0x80, 0xc3 };
     /* getchar(): read one byte from stdin into a stack slot. */
-    static const u8 getchar_thunk[] = { 0x83, 0xec, 0x04, 0xb8, 0x16, 0, 0, 0, 0x31, 0xdb, 0x89, 0xe1,
-                                        0xba, 1, 0, 0, 0, 0xcd, 0x80, 0x0f, 0xb6, 0x04, 0x24,
-                                        0x83, 0xc4, 0x04, 0xc3 };
+    static const u8 getchar_thunk[] = { 0x83, 0xec, 0x04, 0xb8, 0x16, 0,    0,    0,    0x31,
+                                        0xdb, 0x89, 0xe1, 0xba, 1,    0,    0,    0,    0xcd,
+                                        0x80, 0x0f, 0xb6, 0x04, 0x24, 0x83, 0xc4, 0x04, 0xc3 };
     /* print_int: eax = value, esi = base (10 or 16); digit buffer on stack. */
-    static const u8 print_int_thunk[] = {
-        0x55, 0x89, 0xe5, 0x83, 0xec, 0x24, 0x89, 0x65, 0xec, 0x8d, 0x7c, 0x24, 0x1f, 0x31, 0xc9,
-        0x31, 0xd2, 0xf7, 0xf6, 0x83, 0xfa, 0x0a, 0x7c, 0x03, 0x83, 0xc2, 0x07, 0x80, 0xc2, 0x30,
-        0x88, 0x17, 0x4f, 0x41, 0x85, 0xc0, 0x75, 0xe9, 0x47, 0x89, 0x4d, 0xf4, 0xb8, 0x17, 0, 0,
-        0,    0xbb, 1,    0,    0,    0,    0x89, 0xf9, 0x8b, 0x55, 0xf4, 0xcd, 0x80, 0xc9, 0xc3
-    };
+    static const u8 print_int_thunk[] = { 0x55, 0x89, 0xe5, 0x83, 0xec, 0x24, 0x89, 0x65, 0xec, 0x8d, 0x7c,
+                                          0x24, 0x1f, 0x31, 0xc9, 0x31, 0xd2, 0xf7, 0xf6, 0x83, 0xfa, 0x0a,
+                                          0x7c, 0x03, 0x83, 0xc2, 0x07, 0x80, 0xc2, 0x30, 0x88, 0x17, 0x4f,
+                                          0x41, 0x85, 0xc0, 0x75, 0xe9, 0x47, 0x89, 0x4d, 0xf4, 0xb8, 0x17,
+                                          0,    0,    0,    0xbb, 1,    0,    0,    0,    0x89, 0xf9, 0x8b,
+                                          0x55, 0xf4, 0xcd, 0x80, 0xc9, 0xc3 };
     /* print_str: eax = NUL-terminated address, length computed inline. */
-    static const u8 print_str_thunk[] = {
-        0x55, 0x89, 0xe5, 0x53, 0x50, 0x89, 0xc1, 0x31, 0xd2, 0x80, 0x39, 0x00, 0x74, 0x04, 0x42,
-        0x41, 0xeb, 0xf7, 0x58, 0x89, 0xc1, 0xb8, 0x17, 0, 0, 0, 0xbb, 1, 0, 0, 0, 0xcd, 0x80,
-        0x5b, 0xc9, 0xc3
-    };
-    const u8* thunks[KCC_BUILTINS] = { putchar_thunk, write_thunk, sleep_thunk, exit_thunk,
+    static const u8 print_str_thunk[] = { 0x55, 0x89, 0xe5, 0x53, 0x50, 0x89, 0xc1, 0x31, 0xd2,
+                                          0x80, 0x39, 0x00, 0x74, 0x04, 0x42, 0x41, 0xeb, 0xf7,
+                                          0x58, 0x89, 0xc1, 0xb8, 0x17, 0,    0,    0,    0xbb,
+                                          1,    0,    0,    0,    0xcd, 0x80, 0x5b, 0xc9, 0xc3 };
+    const u8* thunks[KCC_BUILTINS] = { putchar_thunk, write_thunk,     sleep_thunk,    exit_thunk,
                                        getchar_thunk, print_int_thunk, print_str_thunk };
-    const u32 sizes[KCC_BUILTINS] = { sizeof(putchar_thunk),   sizeof(write_thunk),
-                                      sizeof(sleep_thunk),    sizeof(exit_thunk),
-                                      sizeof(getchar_thunk),  sizeof(print_int_thunk),
+    const u32 sizes[KCC_BUILTINS] = { sizeof(putchar_thunk),  sizeof(write_thunk),   sizeof(sleep_thunk),
+                                      sizeof(exit_thunk),     sizeof(getchar_thunk), sizeof(print_int_thunk),
                                       sizeof(print_str_thunk) };
     for (int i = 0; i < KCC_BUILTINS; ++i) {
         builtin_offset[i] = code_length;
@@ -1005,24 +1166,29 @@ static int write_elf(const char* path) {
     }
     u8 head[52 + 32];
     memset(head, 0, sizeof(head));
-    head[0] = 0x7f; head[1] = 'E'; head[2] = 'L'; head[3] = 'F';
-    head[4] = 1; head[5] = 1; head[6] = 1; /* ELFCLASS32, LSB, EV_CURRENT */
-    head[16] = 2;                           /* ET_EXEC */
-    head[18] = 3;                           /* EM_386 */
-    put32(head + 20, 1);                    /* e_version */
-    put32(head + 24, 0x40000000u);          /* e_entry = _start */
-    put32(head + 28, 52);                   /* e_phoff */
-    head[40] = 52;                          /* e_ehsize */
-    head[42] = 32;                          /* e_phentsize */
-    head[44] = 1;                           /* e_phnum */
+    head[0] = 0x7f;
+    head[1] = 'E';
+    head[2] = 'L';
+    head[3] = 'F';
+    head[4] = 1;
+    head[5] = 1;
+    head[6] = 1; /* ELFCLASS32, LSB, EV_CURRENT */
+    head[16] = 2; /* ET_EXEC */
+    head[18] = 3; /* EM_386 */
+    put32(head + 20, 1); /* e_version */
+    put32(head + 24, 0x40000000u); /* e_entry = _start */
+    put32(head + 28, 52); /* e_phoff */
+    head[40] = 52; /* e_ehsize */
+    head[42] = 32; /* e_phentsize */
+    head[44] = 1; /* e_phnum */
     u8* ph = head + 52;
-    put32(ph, 1);                           /* PT_LOAD */
-    put32(ph + 4, 52 + 32);                 /* p_offset */
-    put32(ph + 8, 0x40000000u);             /* p_vaddr */
-    put32(ph + 12, 0x40000000u);            /* p_paddr */
-    put32(ph + 16, code_length);            /* p_filesz */
-    put32(ph + 20, code_length);            /* p_memsz */
-    put32(ph + 24, 5);                      /* PF_R | PF_X */
+    put32(ph, 1); /* PT_LOAD */
+    put32(ph + 4, 52 + 32); /* p_offset */
+    put32(ph + 8, 0x40000000u); /* p_vaddr */
+    put32(ph + 12, 0x40000000u); /* p_paddr */
+    put32(ph + 16, code_length); /* p_filesz */
+    put32(ph + 20, code_length); /* p_memsz */
+    put32(ph + 24, 5); /* PF_R | PF_X */
     put32(ph + 28, 1); /* p_align: the loader requires vaddr%align == offset%align */
     int header_written = write(fd, head, sizeof(head));
     int body_written = header_written == (int)sizeof(head) ? write(fd, code, code_length) : -1;
@@ -1072,13 +1238,36 @@ int main(int argc, char** argv) {
     const char* banner = "KCC 0.2 - Kintsugi C compiler (ELF32 + syscall libc)\n";
     write(1, banner, strlen(banner));
 
-    const char* source_path = 0, *output_path = 0;
+    const char *source_path = 0, *output_path = 0;
+    int dump = 0, demo = 0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) {
             output_path = argv[++i];
+        } else if (!strcmp(argv[i], "-dump")) {
+            dump = 1;
+        } else if (!strcmp(argv[i], "-demo")) {
+            demo = 1;
+        } else if (argv[i][0] == '-') {
+            char line[96];
+            int n = snprintf(line, sizeof(line), "kcc: unknown option %s\n", argv[i]);
+            write(1, line, (u32)n);
+            return 2;
         } else {
             source_path = argv[i];
         }
+    }
+    if (!source_path && !demo) {
+        const char* usage =
+            "usage: kcc [-o out.elf] source.c\n"
+            "       kcc -demo -o out.elf\n"
+            "  -dump  print the emitted machine code instead of writing an ELF\n";
+        write(1, usage, strlen(usage));
+        return 2;
+    }
+    if (!output_path && !dump) {
+        const char* message = "kcc: -o out.elf is required (or use -dump)\n";
+        write(1, message, strlen(message));
+        return 2;
     }
 
     source_length = 0;
@@ -1107,8 +1296,6 @@ int main(int argc, char** argv) {
     } else {
         strncpy(source, demo_source, SOURCE_MAX - 1);
         source_length = strlen(source);
-        const char* notice = "no input: compiling built-in demo\n";
-        write(1, notice, strlen(notice));
     }
     source[source_length] = 0;
     source_cursor = 0;
@@ -1123,9 +1310,11 @@ int main(int argc, char** argv) {
     memset(call_targets, 0, sizeof(call_targets));
 
     parse_program();
-    if (compile_error && code_length) {
-        const char* warning = "kcc: subset violation, output may be incomplete\n";
-        write(1, warning, strlen(warning));
+    if (compile_error) {
+        return 2;
+    }
+    if (dump) {
+        print_hex("x86-32 code");
     }
     if (output_path) {
         if (write_elf(output_path)) {
@@ -1137,8 +1326,6 @@ int main(int argc, char** argv) {
             write(1, message, strlen(message));
             return 1;
         }
-    } else {
-        print_hex("x86-32 code");
     }
     return compile_error ? 2 : 0;
 }

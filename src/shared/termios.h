@@ -39,22 +39,22 @@ enum {
 };
 
 /* Input flags. */
-#define KOS_ICRNL (1u << 0)  /* CR -> NL on input */
-#define KOS_IGNCR (1u << 1)  /* ignore CR */
+#define KOS_ICRNL (1u << 0) /* CR -> NL on input */
+#define KOS_IGNCR (1u << 1) /* ignore CR */
 #define KOS_ISTRIP (1u << 2) /* strip to 7 bits */
-#define KOS_IXON (1u << 3)   /* honour VSTART/VSTOP */
+#define KOS_IXON (1u << 3) /* honour VSTART/VSTOP */
 
 /* Output flags. */
-#define KOS_OPOST (1u << 0)  /* enable output processing */
-#define KOS_ONLCR (1u << 1)  /* NL -> CR NL */
+#define KOS_OPOST (1u << 0) /* enable output processing */
+#define KOS_ONLCR (1u << 1) /* NL -> CR NL */
 #define KOS_OXTABS (1u << 2) /* expand tabs to spaces */
 
 /* Local flags. */
 #define KOS_ICANON (1u << 0) /* canonical (line) mode */
-#define KOS_ECHO (1u << 1)   /* echo input characters */
-#define KOS_ECHOE (1u << 2)  /* echo erase as "BS SP BS" */
-#define KOS_ECHOK (1u << 3)  /* echo kill line */
-#define KOS_ISIG (1u << 4)   /* VINTR/VQUIT/VSUSP generate signals */
+#define KOS_ECHO (1u << 1) /* echo input characters */
+#define KOS_ECHOE (1u << 2) /* echo erase as "BS SP BS" */
+#define KOS_ECHOK (1u << 3) /* echo kill line */
+#define KOS_ISIG (1u << 4) /* VINTR/VQUIT/VSUSP generate signals */
 #define KOS_IEXTEN (1u << 5) /* extended editing chars */
 
 #endif
