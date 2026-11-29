@@ -46,6 +46,9 @@
 #define KOS_SYS_SOUND_MIXER 91 /* ebx channel, ecx set?, edx value; eax = volume */
 #define KOS_SYS_SHUTDOWN 92 /* Power off the machine (root only). */
 #define KOS_SYS_RTC 93 /* eax = (hour << 16) | (minute << 8) | second */
+#define KOS_SYS_PCI 95 /* ebx = out array, ecx = capacity; eax = count */
+/* ebx = fd, ecx = 0(get)/1(set)/2(isatty), edx = kos_termios* */
+#define KOS_SYS_TTYCTL 96
 
 typedef struct {
     unsigned width, height;
@@ -64,6 +67,12 @@ typedef struct {
 typedef struct {
     unsigned width, height, pitch, bpp;
 } kos_gfx_info;
+
+typedef struct {
+    unsigned bus, slot, function;
+    unsigned vendor, device, class_code, irq;
+    unsigned bar[6];
+} kos_pci_device;
 
 typedef struct {
     int x, y;

@@ -7,6 +7,7 @@
 #include "../kklibc/stdio.h"
 #include "../kklibc/stdlib.h"
 #include "../user/process.h"
+#include "apic.h"
 #include "idt.h"
 #include "timer.h"
 
@@ -77,6 +78,8 @@ void isr_install() {
     set_idt_gate(45, (u32)irq13);
     set_idt_gate(46, (u32)irq14);
     set_idt_gate(47, (u32)irq15);
+    /* Dedicated vector for the local APIC timer (when enabled). */
+    set_idt_gate(48, (u32)irq0);
 
     set_idt();    // Загрузка через ассембер
 }
@@ -144,12 +147,16 @@ void register_interrupt_handler(u8 n, isr_t handler) {
 }
 
 void irq_handler(registers_t r) {
-    /* После каждого прерывания нам нужно отправлять EOI на PICs,
-     * иначе они больше не отправят другое прерывание */
-    if (r.int_no >= 40) {
-        port_byte_out(0xA0, 0x20); /* slave */
+    int apic_tick = apic_active() && r.int_no == 48;
+    if (apic_tick) {
+        /* LAPIC timer owns vector 48: acknowledge it in the LAPIC, not the PIC. */
+        apic_eoi();
+    } else {
+        if (r.int_no >= 40) {
+            port_byte_out(0xA0, 0x20); /* slave */
+        }
+        port_byte_out(0x20, 0x20); /* master */
     }
-    port_byte_out(0x20, 0x20); /* master */
 
     /* Обрабатывание прерывание более модульным способом */
     if (interrupt_handlers[r.int_no] != 0) {
@@ -159,7 +166,7 @@ void irq_handler(registers_t r) {
     if ((r.cs & 3) == 3) {
         process_check_interrupt();
     }
-    if (r.int_no == IRQ0) {
+    if (r.int_no == IRQ0 || apic_tick) {
         process_tick((r.cs & 3) == 3);
     }
     if (r.int_no == IRQ1 && (r.cs & 3) == 3) {
@@ -173,5 +180,7 @@ void irq_install() {
 
     /* IRQ1: клавиатура */
     init_keyboard();
+    /* Prefer the local APIC timer for the scheduler tick when available. */
+    apic_init();
     __asm__ volatile("sti");
 }

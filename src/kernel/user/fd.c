@@ -323,3 +323,10 @@ int fd_stat(fd_table_t* table, int fd, kos_stat* stat) {
     }
     return vfs_file_stat(&object->file, stat);
 }
+
+int fd_isatty(fd_table_t* table, int fd) {
+    if (fd < 0 || fd >= KOS_FD_MAX || !table->entries[fd]) {
+        return 0;
+    }
+    return table->entries[fd]->kind == TERMINAL_OBJECT ? 1 : 0;
+}

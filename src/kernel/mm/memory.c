@@ -3,6 +3,7 @@
 #include "../drivers/framebuffer.h"
 #include "../kernel/log.h"
 #include "../kklibc/kklibc.h"
+#include "heap.h"
 
 #define FRAMES (PMM_LIMIT / PAGE_SIZE)
 static u32 used[FRAMES / 32], owned[FRAMES / 32];
@@ -13,6 +14,24 @@ static u32 video_table[3][1024] __attribute__((aligned(4096)));
 static memory_region_t regions[64];
 static memory_stats_t stats;
 static u32 cursor = 256;
+
+/* Kernel mappings are made in the master directory, but a running process
+ * owns CR3 with its own copy of that directory. Share the page table for a
+ * newly installed PDE with the active address space so a syscall that grows
+ * the heap or maps MMIO remains visible to the kernel code executing in it. */
+static void vmm_share_pde(u32 va) {
+    u32 active;
+    __asm__ volatile("mov %%cr3, %0" : "=r"(active));
+    if (active == (u32)directory || !(directory[va >> 22] & 1)) {
+        return;
+    }
+    u32* active_directory = (u32*)active; /* PMM pages are identity-mapped. */
+    u32 d = va >> 22;
+    if (!(active_directory[d] & 1)) {
+        active_directory[d] = directory[d]; /* same page table, shared PTEs */
+        __asm__ volatile("invlpg (%0)" ::"r"(va) : "memory");
+    }
+}
 
 static int bit(u32* map, u32 n) {
     return (map[n / 32] >> (n % 32)) & 1;
@@ -61,7 +80,9 @@ int pmm_free_page(u32 address) {
 }
 
 int vmm_map_page(u32 va, u32 pa, u32 flags) {
-    if (va < PMM_LIMIT || va % PAGE_SIZE || pa % PAGE_SIZE || pa >= PMM_LIMIT || (flags & ~VMM_WRITE)) {
+    /* pa may refer to MMIO above the managed PMM range (e.g. LAPIC at
+     * 0xfee00000); only alignment matters for the page-table entry. */
+    if (va < PMM_LIMIT || va % PAGE_SIZE || pa % PAGE_SIZE || (flags & ~VMM_WRITE)) {
         return 0;
     }
     u32 d = va >> 22, t = (va >> 12) & 1023;
@@ -78,6 +99,32 @@ int vmm_map_page(u32 va, u32 pa, u32 flags) {
     }
     table[t] = pa | flags | 1;
     __asm__ volatile("invlpg (%0)" ::"r"(va) : "memory");
+    vmm_share_pde(va);
+    ++stats.mapped_pages;
+    return 1;
+}
+
+int vmm_map_mmio(u32 va, u32 pa) {
+    if (va % PAGE_SIZE || pa % PAGE_SIZE) {
+        return 0;
+    }
+    u32 d = va >> 22, t = (va >> 12) & 1023;
+    if (!(directory[d] & 1)) {
+        u32 page = pmm_alloc_page();
+        if (!page) {
+            return 0;
+        }
+        directory[d] = page | 3;
+    }
+    u32* table = (u32*)(directory[d] & ~4095u);
+    if (table[t] & 1) {
+        /* Already mapped: accept only when it points to the same physical page. */
+        return (table[t] & ~4095u) == pa;
+    }
+    /* P | RW | PWT | PCD: uncached, supervisor-only. */
+    table[t] = pa | 0x1bu;
+    __asm__ volatile("invlpg (%0)" ::"r"(va) : "memory");
+    vmm_share_pde(va);
     ++stats.mapped_pages;
     return 1;
 }
@@ -112,6 +159,19 @@ u32 vmm_translate(u32 va) {
     u32* table = (u32*)(directory[va >> 22] & ~4095u);
     u32 entry = table[(va >> 12) & 1023];
     return entry & 1 ? (entry & ~4095u) | (va & 4095) : 0;
+}
+
+/* IA32_PAT: keep the default WB/WT/UC- entries and program PA3 as WC.
+ * Linear framebuffer PTEs already select PWT+PCD; setting bit 7 makes them
+ * use PA3. Everything else keeps WB caching. */
+static int pat_setup(void) {
+    u32 eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1));
+    if (!(edx & (1u << 21))) {
+        return 0;
+    }
+    __asm__ volatile("wrmsr" : : "a"(0x01000406u), "d"(0x00000406u), "c"(0x277u));
+    return 1;
 }
 
 void memory_init(void) {
@@ -185,13 +245,29 @@ void memory_init(void) {
         directory[d] = (u32)direct[d] | 3;
     }
     direct[0][0] = 0; /* Null dereferences fault. */
+    /* Install the whole kernel-heap PDE range up front. Every address space
+     * created afterwards inherits these entries and therefore shares the
+     * page tables; expand_heap() only flips PTE bits, so a heap grown while a
+     * user process owns CR3 is immediately visible to kernel code as well. */
+    for (u32 d = HEAP_START >> 22; d <= (HEAP_START + HEAP_SIZE - 1) >> 22; ++d) {
+        if (directory[d] & 1) {
+            continue;
+        }
+        u32 table_page = pmm_alloc_page();
+        if (!table_page) {
+            panic("Cannot allocate kernel heap page table", NULL);
+        }
+        directory[d] = table_page | 3;
+    }
     const framebuffer_info_t* fb = framebuffer_get_info();
     if (fb->available) {
-        /* Supervisor-only MMIO, uncached; inherited by every process.
-         * 12 MiB covers the largest mode (1920x1200x4 = 9.2 MiB). */
+        /* Supervisor-only MMIO, inherited by every process. PAT/WC when the
+         * CPU supports it, otherwise PWT+PCD (uncached) as before. */
+        int pat = !(fb->address & 4095u) && pat_setup();
+        u32 fb_flags = pat ? 0x9bu : 0x1bu;
         for (u32 d = 0; d < 3; ++d) {
             for (u32 i = 0; i < 1024; ++i) {
-                video_table[d][i] = (fb->address + (d * 1024 + i) * PAGE_SIZE) | 0x1b;
+                video_table[d][i] = (fb->address + (d * 1024 + i) * PAGE_SIZE) | fb_flags;
             }
             directory[(0xe0000000u >> 22) + d] = (u32)video_table[d] | 3;
         }

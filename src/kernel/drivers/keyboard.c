@@ -7,6 +7,7 @@
 #include "lowlevel_io.h"
 #include "mouse.h"
 #include "terminal.h"
+#include "tty.h"
 
 #define EVENT_COUNT 128
 static int events[EVENT_COUNT];
@@ -45,6 +46,7 @@ static void enqueue(int key) {
         events[head] = key;
         __asm__ volatile("" : : : "memory");
         head = next;
+        tty_input(key); /* canonical TTY buffer for /dev/tty readers */
     }
 }
 

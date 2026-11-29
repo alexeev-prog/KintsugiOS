@@ -38,7 +38,7 @@ OBJS := $(BIN_DIR)/bootloader/kernel_entry.o $(BIN_DIR)/kernel/cpu/interrupt.o $
 
 all: $(BIN_DIR)/kintsugios.bin users
 
-USER_PROGRAMS := ECHO CAT LS PWD FAULT CHECK INPUT SPIN KLOG FDCHECK KCALC VOLUMECTL POSIXINFO KILL CHMOD CHOWN MOUSESTAT BASENAME DIRNAME PRINTF DATE UNAME SLEEP TOUCH HEAD SEQ PRINTENV DU CUT TR NL REV TAC UNIQ TEE YES EXPR FACTOR CKSUM OD STRINGS CMP REALPATH TRUNCATE MKTEMP
+USER_PROGRAMS := ECHO CAT LS PWD FAULT CHECK INPUT SPIN KLOG FDCHECK KCALC VOLUMECTL POSIXINFO KILL CHMOD CHOWN MOUSESTAT BASENAME DIRNAME PRINTF DATE UNAME SLEEP TOUCH HEAD SEQ PRINTENV DU CUT TR NL REV TAC UNIQ TEE YES EXPR FACTOR CKSUM OD STRINGS CMP REALPATH TRUNCATE MKTEMP PCIGET
 USER_ELFS := $(addprefix $(BIN_DIR)/user/,$(addsuffix .ELF,$(USER_PROGRAMS)))
 USER_ELFS += $(BIN_DIR)/user/INIT.ELF
 USER_ELFS += $(BIN_DIR)/user/SHELL.ELF
@@ -48,7 +48,7 @@ $(BIN_DIR)/user/SHELL.ELF: src/user/shell.c src/user/shellabi.h src/user/runtime
 $(BIN_DIR)/user/INIT.ELF: src/user/init.c src/user/ktuilib.h src/user/user.ld $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/start.o
 	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/INIT.o
 	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/INIT.o -o $@
-TUI_PROGRAMS := KUNED VIK KBSM KMEMMAN KC KPROCM KDISKMAN KTUI KTTE PAGER JOURNAL HIERO
+TUI_PROGRAMS := KUNED KCED VIK KBSM KMEMMAN KC KPROCM KDISKMAN KTUI KTTE PAGER JOURNAL HIERO
 TUI_PROGRAMS += KTERM KMAN DIR
 TUI_PROGRAMS += KSET KPAINT KIWI KINFO KFETCH KGUI GDEMO KRRAWL
 TUI_PROGRAMS += KMUSA KLISTEN SOUNDCTL KTMUX KSERVICES KSERSYS KSDAEMON KCSV KMINES K2048 KLIFE
@@ -64,6 +64,7 @@ $(BIN_DIR)/user/$(1).ELF: src/user/$(2).c src/user/ktuilib.h src/user/user.ld $(
 	$$(LD) -m elf_i386 -T src/user/user.ld $$(BIN_DIR)/user/start.o $$(BIN_DIR)/user/runtime.o $$(BIN_DIR)/user/ktuilib.o $$(BIN_DIR)/user/$(1).o -o $$@
 endef
 $(eval $(call TUI_RULE,KUNED,kuned))
+$(eval $(call TUI_RULE,KCED,kced))
 $(BIN_DIR)/user/VIK.ELF: src/user/kuned.c src/user/ktuilib.h src/user/user.ld $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
 	$(CC) $(CFLAGS) -DVIK=1 -c $< -o $(BIN_DIR)/user/VIK.o
 	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/VIK.o -o $@
@@ -111,6 +112,16 @@ $(BIN_DIR)/user/SOUNDCTL.ELF: src/user/soundapps.c src/user/kms.h src/user/ktuil
 $(BIN_DIR)/user/KCALC.ELF: src/user/kcalc.c src/user/runtime.h src/user/user.ld $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
 	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KCALC.o
 	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/KCALC.o -o $@
+# Stage-0 self-hosting foothold: lexer -> parser -> x86 emitter, no host libc.
+$(BIN_DIR)/user/KCC.ELF: src/user/kcc.c src/user/runtime.h src/user/user.ld $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
+	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KCC.o
+	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/KCC.o -o $@
+USER_ELFS += $(BIN_DIR)/user/KCC.ELF
+# Minimal x86 assembler: labels, sections, ELF32 output.
+$(BIN_DIR)/user/KASM.ELF: src/user/kasm.c src/user/runtime.h src/user/user.ld $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
+	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KASM.o
+	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/KASM.o -o $@
+USER_ELFS += $(BIN_DIR)/user/KASM.ELF
 $(BIN_DIR)/user/gfx.o: src/user/gfx.c src/user/gfx.h src/user/desktopabi.h src/kernel/drivers/font.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -198,6 +209,7 @@ $(eval $(call USER_RULE,REALPATH,41))
 $(eval $(call USER_RULE,TRUNCATE,42))
 $(eval $(call USER_RULE,MKTEMP,43))
 $(eval $(call USER_RULE,MOUSESTAT,44))
+$(eval $(call USER_RULE,PCIGET,45))
 ADMIN_PROGRAMS := USERADD USERPSWD ROOTPSWD USERCHANGE
 USER_ELFS += $(addprefix $(BIN_DIR)/user/,$(addsuffix .ELF,$(ADMIN_PROGRAMS)))
 define ADMIN_RULE

@@ -11,7 +11,8 @@ static const char* modes[] = { "1024 x 768 - compact", "1280 x 800 - default", "
                                "1920 x 1200 - WUXGA" };
 /* Indices must match framebuffer_theme(): 0 Classic, 1 Ocean, 2 Amber,
  * 3 Forest, 4 Sakura, 5 Mono (default). */
-static const char* themes[] = { "Classic", "Ocean", "Amber", "Forest", "Sakura", "Mono (dark minimal)" };
+static const char* themes[] = { "Classic", "Ocean", "Amber", "Forest", "Sakura", "Mono (dark minimal)",
+                                "Light", "Dark", "Borland" };
 static const char* fonts[] = { "Classic", "Thin compact", "Bold terminal" };
 static const char* scales[] = { "Small cells", "Normal cells", "Large cells" };
 static const char* font_sizes[] = { "75% compact", "100% normal", "125% large", "150% extra large" };
@@ -51,7 +52,7 @@ int main(int argc, char** argv) {
         tui_text(31, 6, "Resolution:", TUI_STATUS);
         tui_textn(44, 6, modes[selected_mode], 32, TUI_NUMBER);
         tui_text(31, 7, "Framebuffer:", TUI_STATUS);
-        tui_textn(44, 7, themes[theme], 32, TUI_NUMBER);
+        tui_textn(44, 7, themes[theme < 9 ? theme : 0], 32, TUI_NUMBER);
         tui_text(31, 8, "Font:", TUI_STATUS);
         tui_textn(44, 8, fonts[font], 32, TUI_NUMBER);
         tui_text(31, 9, "Cells:", TUI_STATUS);

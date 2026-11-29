@@ -320,3 +320,136 @@ outside / Esc), переоткрыть (другой right click). Каждый 
 fixed-point временем. Это устраняет корневые причины «артефактов», а не их
 симптомы, и даёт предсказуемую, измеримую плавность при бюджете 100 Гц event
 pump.
+
+---
+
+## 14. Вторая волна: KCED, Unix, точность и скорость
+
+### 14.1 KCED — Kintsugi Code Editor
+
+Новое приложение `kced` (`src/user/kced.c`, `bin/user/KCED.ELF`, man-page
+`system/man/KCED.MAN`) — редактор исходного кода для 80×25 TUI:
+
+* постоянная 6-символьная колонка номеров строк, индикатор языка в статусе;
+* подсветка C, ASM и shell через общий `syntax.h` (расширенный словарь:
+  preprocessor, shell builtins, ASM directives/registers);
+* поиск/переход по строке, 6 снимков undo, вставка Tab = 4 spaces;
+* автоматический язык по расширению и ручной цикл `^K` (auto → C → ASM → shell);
+* буфер 128 KiB, `^S/^A` save/save-as, диагностические сообщения через `tui_message`.
+
+Интеграция: Makefile (`TUI_PROGRAMS` + `TUI_RULE`), `install_system.py`
+автоматически ставит ELF в `/bin`, Start → Accessories, shell `help`, man page.
+
+### 14.2 Центрирование и точность геометрии
+
+* `dialog_rect()` и `dialog_buttons()` — единственный расчёт модального окна.
+  Диалог центрируется в **рабочей области** (menu bar … taskbar), а не по
+  всему экрану; кнопки Cancel/OK выравниваются относительно ширины; painter,
+  hit-test и `overlay_bounds()` используют одну функцию. clamped-окно больше
+  не расходится с кликами.
+* `fit_window_rect()` — единый clamp размера и origin для создания и resize.
+  Сначала ограничивается размер, затем позиция: negative origin стал
+  невозможен, titlebar-кнопки всегда доступны.
+* Ввод в диалогах рисуется через `gfx_text_clipped()` — длинные строки больше не
+  выходят за поле и не зарисовывают соседние окна.
+* `GUI_INK` распространён на menu bar, taskbar, выпадающие меню и help-диалог.
+
+### 14.3 Плавность и производительность
+
+* Анимации окна и magnification дока больше не вызывают `dirty_full`:
+  `animation_only` добавляет только прямоугольники анимируемых окон и полосу
+  дока. Экономится ~4 МБ present на каждый кадр анимации.
+* `compose()` пропускает отрисовку menu bar / taskbar, если dirty их не
+  затрагивает (и отдельно проверяет dropdown), — меньше syscall и blit при
+  наборе текста в окне.
+* Таймер toast перенесён в event pump: уведомление больше не «замирает»,
+  когда кадры не перерисовываются.
+* `gfx_blit_scale()` заменил два деления на пиксель инкрементальными
+  аккумуляторами (эквивалентные `floor(i*den/num)`), сохранив целочисленную
+  точность.
+* `gfx_fill()` получил быстрый путь «одна строка на весь surface» и корректно
+  усекает отрицательный origin (была ошибка ширины).
+
+### 14.4 Unix-составляющая
+
+* `sysabi.h` публикует `KOS_PROC_*` и `kos_state_name()` — state'ы процесса
+  больше не дублируются магическими `4` в двух десятках мест.
+* `kill(pid)` теперь явно шлёт `SIGTERM`; kernel `KOS_SYS_KILL` вернул
+  семантику signal 0 = проверка существования (раньше ветка была мёртвой).
+* `init.ensure_ksersys()` делает `wait()` перед респавном упавшего супервайзора —
+  слот процесса больше не течёт.
+* `ksersys`: живой PID проверяется через process table, `stop_service()`
+  не блокируется в `wait()` после отказа `kill`, CLI больше не может
+  разыменовать `argv[5]` при 4 аргументах и не переполняет padding длинным
+  именем. Статус stop/start печатается по реальному результату.
+* `kservices` читает `/etc/passwd` в правильном регистре — список аккаунтов
+  перестал быть пустым.
+
+### 14.5 Проверка
+
+`make -B all` — BUILD=0 (включая `KCED.ELF`), `make test-tui` — PASS,
+отдельная компиляция всех изменённых файлов с `-Wall -Wextra` — без
+предупреждений. Добавлены man-page, документация TUI и новая глава в
+`GUI_REWORK_DESIGN.md`.
+
+---
+
+## 15. Третья волна: system-level реворк
+
+### 15.1 APIC / прерывания
+
+* Новый драйвер `src/kernel/cpu/apic.{c,h}`: обнаружение LAPIC через CPUID,
+  чтение `IA32_APIC_BASE`, калибровка LAPIC-таймера по PIT, periodic vector,
+  `apic_eoi()` и integration в `irq_handler()`.
+* **По умолчанию выключен** (`KOS_APIC_ENABLE=0`): в текущем page-table
+  окружении MMIO-окно LAPIC требует отдельной валидации, поэтому надёжный
+  PIC/PIT остаётся системным таймером. Включение — compile-time флагом.
+
+### 15.2 Процессы и планировщик
+
+* `KOS_SYS_WAITPID (94)` — настоящий waitpid с `WNOHANG`, возврат -1 при
+  ошибке, kernel reaps ребёнка. `posix.h` больше не «fakes success».
+* Валидация user-указателя в syscall 7 (TUI capture) и `GFX_WINDOW_BLIT`
+  (закрыт канал чтения kernel-памяти через подмену source pointer).
+* VMA: `process_t.vmas[8]` + `vma_add/vma_covers`; user_range требует и VMA,
+  и реального PTE-разрешения. Heap/stack/ELF-сегменты регистрируются при
+  загрузке, `sbrk` округляет размер до проверки лимита.
+
+### 15.3 Память, видео, время
+
+* PAT: `pat_setup()` программирует `IA32_PAT`, PA3 = Write-Combining; LFB PTE
+  получают бит PAT (`0x9b`), fallback — прежние `PWT|PCD`.
+* `vmm_map_page()` разрешает MMIO-физические адреса выше PMM_LIMIT.
+* RTC доступен везде: `kos_rtc()` в SDK, `date` показывает CMOS-время,
+  fallback на uptime.
+
+### 15.4 Устройства и файловые системы
+
+* Новый PCI subsystem: `pci_scan()` (mechanism #1, multifunction), syscall
+  `KOS_SYS_PCI (95), `kos_pci_device` ABI, userspace `pciget` utility,
+  log enumeration at boot.
+* MBR: read-only parsers primary table, `block_set_partition()` translates
+  sectors in one place, fallback to whole disk if no supported FS.
+* ISO9660: минимальный read-only reader (PVD, root dir, 8.3 names) с маунтом
+  `/cd` через kfs3 pseudo layer; работает с raw IDE slave без ATAPI.
+
+### 15.5 GUI и плавность
+
+* KCED теперь GUI-приложение (`kind == 10`) с подсветкой C/ASM/shell и
+  сохранением; TUI-бинарник оставлен для терминала.
+* TUI capture работает на процессную группу — вложенные TUI из KGTERM теперь
+  получают и экран, и клавиши.
+* Drag/cursor: `gui_defer_present` + `gui_deferred_dirty` объединяют blit-ы
+  перетаскивания в один Present за кадр.
+* `gfx_blit_rgba()` — source-over alpha compositing (0xAARRGGBB).
+
+### 15.6 SDK
+
+`src/user/sdk.h` — единый заголовок прикладной разработки: POSIX, ABI, graphics,
+TUI, signals, errors; см. `docs/SDK.md`.
+
+### 15.7 Проверка
+
+`make all` — успех, `make test-tui` — PASS, smoke QEMU: kernel грузится без
+паники до login (дальше pre-existing сценарий входа). APIC остаётся
+опциональным по соображениям стабильности.

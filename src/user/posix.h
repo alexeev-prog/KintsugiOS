@@ -5,7 +5,9 @@
  * Names and argument shapes follow POSIX where the kernel can honour them;
  * unsupported facilities are not silently faked. */
 #include "../shared/signal.h"
+#include "../shared/termios.h"
 #include "authabi.h"
+#include "desktopabi.h"
 #include "runtime.h"
 #include "sysabi.h"
 
@@ -26,15 +28,21 @@ static inline gid_t getgid(void) {
     return (gid_t)syscall(KOS_SYS_GETGID, 0, 0, 0, 0);
 }
 
-/* waitpid reports the child's status through the POSIX status pointer. The
- * kernel still reaps direct children only, and options are ignored. */
+#define WNOHANG 1
+
+/* waitpid uses the kernel ABI: no false success on failure, options are
+ * honoured, and the child exit code is reported through *status. */
 static inline pid_t waitpid(pid_t pid, int* status, int options) {
-    (void)options;
-    int result = wait(pid);
-    if (status) {
-        *status = result;
+    int child_status = 0;
+    int result = (int)syscall(KOS_SYS_WAITPID, (u32)pid, (u32)(status ? &child_status : 0),
+                              (u32)options, 0);
+    if (result < 0) {
+        return -1;
     }
-    return pid;
+    if (status) {
+        *status = child_status;
+    }
+    return result;
 }
 
 static inline int chdir(const char* path) {
@@ -76,5 +84,24 @@ static inline void usleep(u32 microseconds) {
         ms = 1;
     }
     sleep_ms_posix(ms);
+}
+
+/* Termios-like line discipline. TCSANOW/TCSADRAIN/TCSAFLUSH are accepted but
+ * the kernel applies changes immediately — there is no output queue to drain. */
+#define TCSANOW 0
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+
+static inline int isatty(int fd) {
+    return syscall(KOS_SYS_TTYCTL, (u32)fd, 2, 0, 0) == 1;
+}
+
+static inline int tcgetattr(int fd, kos_termios* attributes) {
+    return syscall(KOS_SYS_TTYCTL, (u32)fd, 0, (u32)attributes, 0);
+}
+
+static inline int tcsetattr(int fd, int when, const kos_termios* attributes) {
+    (void)when;
+    return syscall(KOS_SYS_TTYCTL, (u32)fd, 1, (u32)attributes, 0);
 }
 #endif

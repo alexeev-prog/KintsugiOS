@@ -1,7 +1,9 @@
 #include "process.h"
 
 #include "../../shared/signal.h"
+#include "../../shared/termios.h"
 #include "../../user/authabi.h"
+#include "../../user/desktopabi.h"
 #include "../../user/envabi.h"
 #include "../../user/ioabi.h"
 #include "../../user/shellabi.h"
@@ -13,7 +15,9 @@
 #include "../drivers/framebuffer.h"
 #include "../drivers/keyboard.h"
 #include "../drivers/mouse.h"
+#include "../drivers/pci.h"
 #include "../drivers/terminal.h"
+#include "../drivers/tty.h"
 #include "../fs/ext2.h"
 #include "../fs/fat12.h"
 #include "../fs/kfs2.h"
@@ -35,13 +39,22 @@ static u8 kernel_stack[16384] __attribute__((aligned(16)));
 static u32 gdt[12] __attribute__((aligned(8)));
 /* Optional TUI capture target: syscall 7 from this process fills the buffer
  * instead of taking over the shared terminal (used by the pixel GUI). */
-static u32 tui_capture_pid;
+static u32 tui_capture_pid, tui_capture_group;
 static ktui_cell tui_capture_cells[25][80];
 static int tui_capture_dirty;
-static u32 key_inject_pid;
+static u32 key_inject_pid, key_inject_group;
 static int key_injected;
 static u32 tss[26];
 #define PROCESS_MAX 16
+#define PROCESS_VMA_MAX 8
+
+/* Kernel view of a user mapping. The page table remains the enforcement
+ * point; VMAs exist so validation and future demand-paging code have an
+ * explicit, O(n) description of each address space. */
+typedef struct {
+    u32 start, end;
+    int flags;
+} process_vma_t;
 
 enum {
     UNUSED_PROCESS,
@@ -51,7 +64,9 @@ enum {
     ZOMBIE
 };
 
-typedef struct {
+typedef struct process_s process_t;
+
+typedef struct process_s {
     u32 pid, parent, state, address_space, heap_end, context, entry, stack, ticks;
     int status, interrupted, orphan;
     terminal_state_t* terminal_snapshot;
@@ -65,7 +80,38 @@ typedef struct {
     char name[32];
     char cwd[VFS_PATH_MAX];
     kos_env_entry* environment;
+    process_vma_t vmas[PROCESS_VMA_MAX];
+    u32 vma_count;
+    process_t* rq_next;
+    u32 on_rq, age, rq_level;
 } process_t;
+
+static void vma_add(process_t* p, u32 start, u32 end, int flags) {
+    if (!p || p->vma_count >= PROCESS_VMA_MAX || end <= start) {
+        return;
+    }
+    p->vmas[p->vma_count].start = start;
+    p->vmas[p->vma_count].end = end;
+    p->vmas[p->vma_count].flags = flags;
+    ++p->vma_count;
+}
+
+static int vma_covers(const process_t* p, u32 address, u32 length) {
+    if (!p || !length) {
+        return 0;
+    }
+    u32 end = address + length;
+    if (end < address) {
+        return 0;
+    }
+    for (u32 i = 0; i < p->vma_count; ++i) {
+        const process_vma_t* v = &p->vmas[i];
+        if (address >= v->start && end <= v->end) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static process_t processes[PROCESS_MAX];
 static process_t* current;
@@ -153,6 +199,17 @@ u32 process_pid_exists(u32 pid) {
     return 0;
 }
 
+/* TUI capture covers the whole process group: a TUI started from a terminal
+ * is a grandchild of the originally attached child. */
+static u32 process_group_of(u32 pid) {
+    for (int i = 0; i < PROCESS_MAX; ++i) {
+        if (processes[i].state && processes[i].pid == pid) {
+            return processes[i].group;
+        }
+    }
+    return 0;
+}
+
 u32 process_pid_at(u32 index) {
     for (int i = 0; i < PROCESS_MAX; ++i) {
         if (!processes[i].state) {
@@ -216,12 +273,98 @@ int process_proc_cmdline(u32 pid, char* out, u32 capacity) {
     return snprintf(out, capacity, "%s\n", p->name);
 }
 
+/* Priority run queues with aging (MLQ). Level 3 is highest. Processes are
+ * enqueued at level priority-1 and promoted after AGE_TICKS ready ticks so a
+ * CPU-bound low-priority task cannot starve. O(1) enqueue/dequeue, O(n) aging
+ * over the bounded 16-slot process table. */
+#define RUNQ_LEVELS 4
+#define RUNQ_AGE_TICKS 20
+static process_t* runq_head[RUNQ_LEVELS];
+static process_t* runq_tail[RUNQ_LEVELS];
+
+static void rq_enqueue(process_t* p) {
+    if (!p || p->on_rq) {
+        return;
+    }
+    u32 level = p->priority ? p->priority - 1 : 0;
+    if (level >= RUNQ_LEVELS) {
+        level = RUNQ_LEVELS - 1;
+    }
+    p->rq_level = level;
+    p->rq_next = 0;
+    p->on_rq = 1;
+    if (runq_tail[level]) {
+        runq_tail[level]->rq_next = p;
+    } else {
+        runq_head[level] = p;
+    }
+    runq_tail[level] = p;
+}
+
+static void rq_remove(process_t* p) {
+    if (!p || !p->on_rq) {
+        return;
+    }
+    process_t** link = &runq_head[p->rq_level];
+    while (*link && *link != p) {
+        link = &(*link)->rq_next;
+    }
+    if (*link) {
+        *link = p->rq_next;
+        if (runq_tail[p->rq_level] == p) {
+            runq_tail[p->rq_level] = (*link == p) ? 0 : *link;
+        }
+    }
+    p->rq_next = 0;
+    p->on_rq = 0;
+}
+
+static process_t* rq_dequeue(void) {
+    for (int level = RUNQ_LEVELS - 1; level >= 0; --level) {
+        process_t* p = runq_head[level];
+        if (!p) {
+            continue;
+        }
+        runq_head[level] = p->rq_next;
+        if (!runq_head[level]) {
+            runq_tail[level] = 0;
+        }
+        p->rq_next = 0;
+        p->on_rq = 0;
+        return p;
+    }
+    return 0;
+}
+
+static void rq_age(void) {
+    for (int i = 0; i < PROCESS_MAX; ++i) {
+        process_t* p = &processes[i];
+        if (!p->on_rq || ++p->age < RUNQ_AGE_TICKS) {
+            continue;
+        }
+        p->age = 0;
+        if (p->priority < RUNQ_LEVELS) {
+            rq_remove(p);
+            p->priority++;
+            rq_enqueue(p);
+        }
+    }
+}
+
+static void proc_set_ready(process_t* p) {
+    if (!p || p->state == READY) {
+        return;
+    }
+    p->state = READY;
+    rq_enqueue(p);
+}
+
 void process_wake(const void* object) {
     for (int i = 0; i < PROCESS_MAX; ++i) {
         process_t* p = &processes[i];
         if (p->state == WAITING && p->waiting_on == object) {
             p->waiting_on = NULL;
-            p->state = READY;
+            proc_set_ready(p);
         }
     }
 }
@@ -286,7 +429,7 @@ void process_exit(int status) {
     current->state = ZOMBIE;
     for (int i = 0; i < PROCESS_MAX; ++i) {
         if (processes[i].pid == current->parent && processes[i].state == WAITING) {
-            processes[i].state = READY;
+            proc_set_ready(&processes[i]);
         }
         if (processes[i].parent == current->pid) {
             processes[i].parent = processes[0].pid;
@@ -307,49 +450,33 @@ static void schedule(void) {
             reap(&processes[i]);
         }
     }
-    int start = old ? (int)(old - processes) + 1 : 0;
-    for (;;) {
-        if (old && processes[0].state == ZOMBIE) {
-            current = NULL;
-            vmm_space_switch(0);
-            process_switch(&old->context, shell_context);
-        }
-        for (int n = 0; n < PROCESS_MAX; ++n) {
-            process_t* p = &processes[(start + n) % PROCESS_MAX];
-            if (p->state != READY) {
-                continue;
-            }
-            if (p == old) {
-                /* Priority-aware: keep the quantum for high-priority tasks,
-                 * but always yield after `priority` turns. */
-                if (p->quantum > 1 && p->priority > 1) {
-                    --p->quantum;
-                } else {
-                    p->quantum = p->priority ? p->priority : 1;
-                }
-                p->state = RUNNING;
-                return;
-            }
-            if (old && old->state == RUNNING) {
-                old->state = READY;
-            }
-            current = p;
-            p->state = RUNNING;
-            tss[1] = (u32)p->kernel_stack + 16384;
-            vmm_space_switch(p->address_space);
-            process_switch(old ? &old->context : &shell_context, p->context);
-            return;
-        }
-        if (old && old->state == RUNNING) {
+    if (old && old->state == RUNNING) {
+        proc_set_ready(old);
+    }
+    process_t* next = rq_dequeue();
+    if (!next) {
+        if (old && old->state == READY) {
+            old->state = RUNNING; /* sole runnable task */
             return;
         }
         if (processes[0].state == ZOMBIE) {
-            current = NULL;
+            current = 0;
             vmm_space_switch(0);
-            process_switch(&old->context, shell_context);
+            process_switch(old ? &old->context : &shell_context, shell_context);
+            return;
         }
         __asm__ volatile("sti; hlt; cli" ::: "memory");
+        return;
     }
+    next->state = RUNNING;
+    next->age = 0;
+    if (next == old) {
+        return;
+    }
+    current = next;
+    tss[1] = (u32)next->kernel_stack + 16384;
+    vmm_space_switch(next->address_space);
+    process_switch(old ? &old->context : &shell_context, next->context);
 }
 
 /* Minimal OOM policy: when free pages drop below a low-water mark, select the
@@ -383,7 +510,7 @@ static void oom_check(void) {
     p->status = SIG_EXIT_KILLED;
     p->interrupted = 1;
     if (p->state == WAITING) {
-        p->state = READY;
+        proc_set_ready(p);
     }
     char message[96];
     snprintf(
@@ -395,6 +522,7 @@ void process_tick(int user_mode) {
     ++boot_ticks;
     oom_check();
     process_wake(NULL); /* Terminal input waiters recheck after an IRQ/tick. */
+    rq_age();           /* promote starved ready tasks between priority levels */
     if (!current) {
         return;
     }
@@ -415,7 +543,7 @@ int process_interrupt(void) {
         if (processes[i].group == foreground) {
             processes[i].interrupted = 1;
             if (processes[i].state == WAITING) {
-                processes[i].state = READY;
+                proc_set_ready(&processes[i]);
             }
         }
     }
@@ -551,6 +679,7 @@ static int process_load(const char* path, int argc, char** argv) {
                 goto cleanup;
             }
         }
+        vma_add(current, s->vaddr & ~4095u, end, s->flags & 3);
         if (!user_copy(s->vaddr, image + s->offset, s->filesz)) {
             goto cleanup;
         }
@@ -558,6 +687,8 @@ static int process_load(const char* path, int argc, char** argv) {
     if (!executable_entry) {
         goto cleanup;
     }
+    vma_add(current, USER_HEAP_BASE, USER_HEAP_LIMIT, 3); /* user malloc arena */
+    vma_add(current, STACK_START, USER_TOP, 3);
     for (u32 va = STACK_START; va < USER_TOP; va += PAGE_SIZE) {
         if (!vmm_user_page(space, va, 1)) {
             result = VFS_ENOMEM;
@@ -624,7 +755,7 @@ static int process_load(const char* path, int argc, char** argv) {
     current->context = (u32)context;
     current->priority = 1;
     current->quantum = 1;
-    current->state = READY;
+    proc_set_ready(current);
     return 0;
 cleanup:
     vmm_space_destroy(space);
@@ -634,12 +765,15 @@ cleanup:
 }
 
 static void reap(process_t* p) {
+    rq_remove(p);
     if (tui_capture_pid && tui_capture_pid == p->pid) {
         tui_capture_pid = 0;
+        tui_capture_group = 0;
         tui_capture_dirty = 1;
     }
     if (key_inject_pid && key_inject_pid == p->pid) {
         key_inject_pid = 0;
+        key_inject_group = 0;
         key_injected = 0;
     }
     kfree(p->environment);
@@ -894,6 +1028,10 @@ typedef struct {
 
 static int user_range(u32 address, u32 length, int write) {
     if (address < USER_BASE || address >= USER_TOP || length > USER_TOP - address) {
+        return 0;
+    }
+    /* VMAs describe intent; the page table remains the enforcement point. */
+    if (!vma_covers(current, address, length)) {
         return 0;
     }
     while (length) {
@@ -1168,7 +1306,9 @@ void syscall_dispatch(syscall_regs_t* r) {
         case KOS_SYS_KILL: {
             /* kill(pid, sig): sig 0 is an existence check. Supported signals
              * are cooperative: the target exits at its next syscall/tick. */
-            int signal = r->ecx ? (int)r->ecx : SIGTERM;
+            /* Signal 0 is a liveness probe; kill(pid) now sends SIGTERM
+             * explicitly from userspace. */
+            int signal = (int)r->ecx;
             if (signal != 0 && signal != SIGHUP && signal != SIGINT && signal != SIGQUIT && signal != SIGTERM
                 && signal != SIGKILL && signal != SIGUSR1 && signal != SIGUSR2) {
                 r->eax = VFS_EINVAL;
@@ -1190,7 +1330,7 @@ void syscall_dispatch(syscall_regs_t* r) {
                     p->status = signal == SIGKILL ? SIG_EXIT_KILLED : SIG_EXIT_INTERRUPTED;
                     p->interrupted = 1;
                     if (p->state == WAITING) {
-                        p->state = READY;
+                        proc_set_ready(p);
                     }
                     r->eax = 0;
                 }
@@ -1325,12 +1465,20 @@ void syscall_dispatch(syscall_regs_t* r) {
             }
             framebuffer_blit(
                 request.x, request.y, request.width, request.height, stride, (const u32*)request.source);
+            /* GUI presents one damage rectangle per frame; publish it to the
+             * LFB once here (no-op in direct-to-LFB mode). */
+            framebuffer_present();
             r->eax = 0;
             return;
         }
         case KOS_SYS_GFX_MODE:
             /* 1 = pixel GUI owns the framebuffer, 0 = terminal mode. */
             terminal_set_gui_mode((int)r->ebx);
+            if (r->ebx) {
+                framebuffer_enable_backbuffer();
+            } else {
+                framebuffer_disable_backbuffer();
+            }
             r->eax = 0;
             return;
         case KOS_SYS_GFX_FILL: {
@@ -1344,6 +1492,7 @@ void syscall_dispatch(syscall_regs_t* r) {
                 return;
             }
             framebuffer_rect((u32)rect.x, (u32)rect.y, rect.width, rect.height, rect.color);
+            framebuffer_present();
             r->eax = 0;
             return;
         }
@@ -1377,8 +1526,17 @@ void syscall_dispatch(syscall_regs_t* r) {
             }
             u32 vals[6];
             memcpy(vals, (void*)r->ebx, 24);
+            u32 width = vals[4], height = vals[5];
+            /* The source pointer is user-controlled: validate the whole pixel
+             * buffer before handing it to the kernel window manager. */
+            if (!width || !height || width > 1920 || height > 1200
+                || (unsigned long long)width * height * 4u > 0x1000000u
+                || !user_range(vals[1], (u32)(width * height * 4u), 0)) {
+                r->eax = VFS_EINVAL;
+                return;
+            }
             r->eax =
-                gfxwm_blit((int)vals[0], (const u32*)vals[1], (int)vals[2], (int)vals[3], vals[4], vals[5]);
+                gfxwm_blit((int)vals[0], (const u32*)vals[1], (int)vals[2], (int)vals[3], width, height);
             return;
         }
         case KOS_SYS_GFX_WINDOW_TITLE: {
@@ -1459,6 +1617,7 @@ void syscall_dispatch(syscall_regs_t* r) {
         }
         case KOS_SYS_TUI_ATTACH:
             tui_capture_pid = r->ebx;
+            tui_capture_group = process_group_of(r->ebx);
             tui_capture_dirty = 1;
             r->eax = 0;
             return;
@@ -1467,6 +1626,7 @@ void syscall_dispatch(syscall_regs_t* r) {
             return;
         case KOS_SYS_KEY_INJECT:
             key_inject_pid = r->ebx;
+            key_inject_group = process_group_of(r->ebx);
             key_injected = (int)r->ecx;
             r->eax = 0;
             return;
@@ -1531,8 +1691,13 @@ void syscall_dispatch(syscall_regs_t* r) {
                 r->eax = VFS_EINVAL;
                 return;
             }
+            rq_remove(current);
             current->priority = r->ebx;
             current->quantum = r->ebx;
+            current->age = 0;
+            if (current->state == READY) {
+                rq_enqueue(current);
+            }
             r->eax = 0;
             return;
         case KOS_SYS_SERVICE:
@@ -1775,6 +1940,42 @@ void syscall_dispatch(syscall_regs_t* r) {
             r->eax = system_clock_bcd();
             return;
         }
+        case KOS_SYS_PCI: {
+            u32 capacity = r->ecx;
+            if (!capacity || capacity > 1024 || !user_range(r->ebx, capacity * sizeof(kos_pci_device), 1)) {
+                break;
+            }
+            r->eax = (u32)pci_scan((kos_pci_device*)r->ebx, (int)capacity);
+            return;
+        }
+        case KOS_SYS_TTYCTL: {
+            /* ebx = fd, ecx = action (0 get, 1 set, 2 isatty), edx = termios*.
+             * The syscall is the single POSIX-style control surface for the
+             * TTY emulator; only terminal descriptors may use it. */
+            int fd = (int)r->ebx;
+            if (!fd_isatty(&current->descriptors, fd)) {
+                r->eax = KOS_EBADF;
+                return;
+            }
+            if (r->ecx == 2) {
+                r->eax = 1;
+                return;
+            }
+            if (r->ecx > 1 || !user_range(r->edx, sizeof(kos_termios), 1)) {
+                r->eax = VFS_EINVAL;
+                return;
+            }
+            kos_termios settings;
+            if (r->ecx == 0) {
+                tty_get_termios(&settings);
+                memcpy((void*)r->edx, &settings, sizeof(settings));
+            } else {
+                memcpy(&settings, (void*)r->edx, sizeof(settings));
+                tty_set_termios(&settings);
+            }
+            r->eax = 0;
+            return;
+        }
         case 16: { /* Bounded process table snapshot. */
             if (r->ecx > PROCESS_MAX || !user_range(r->ebx, r->ecx * sizeof(kos_process_info), 1)) {
                 break;
@@ -1934,6 +2135,61 @@ void syscall_dispatch(syscall_regs_t* r) {
             reap(child);
             return;
         }
+        case KOS_SYS_WAITPID: {
+            /* POSIX-shaped waitpid on top of the existing child table.
+             * WNOHANG (1) reports 0 for a still-running child instead of
+             * blocking; status is the kernel exit code, not a POSIX-encoded
+             * wait status (the ABI documents this). */
+            int target = (int)r->ebx;
+            unsigned options = r->edx;
+            if (r->ecx && !user_range(r->ecx, sizeof(int), 1)) {
+                break;
+            }
+            process_t* child = 0;
+            int child_pid = 0;
+            for (int i = 1; i < PROCESS_MAX; ++i) {
+                process_t* p = &processes[i];
+                if (!p->state || p->parent != current->pid) {
+                    continue;
+                }
+                if (target > 0 && p->pid != (u32)target) {
+                    continue;
+                }
+                child = p;
+                child_pid = (int)p->pid;
+                break;
+            }
+            if (!child) {
+                r->eax = KOS_ECHILD;
+                return;
+            }
+            if (options & 1u) {
+                if (child->state != ZOMBIE) {
+                    r->eax = 0;
+                    return;
+                }
+            } else {
+                u32 previous_foreground = foreground;
+                if (child->group) {
+                    foreground = child->group;
+                }
+                while (child->state != ZOMBIE) {
+                    current->state = WAITING;
+                    schedule();
+                    if (current->interrupted) {
+                        process_exit(130);
+                    }
+                }
+                foreground = previous_foreground;
+            }
+            int child_status = (int)child->status;
+            reap(child);
+            if (r->ecx) {
+                *(int*)r->ecx = child_status;
+            }
+            r->eax = child_pid;
+            return;
+        }
         case 15:
             r->eax = current->pid;
             return;
@@ -1982,7 +2238,11 @@ void syscall_dispatch(syscall_regs_t* r) {
             r->eax = 0;
             return;
         case 7: /* Full screen presentation, restored automatically on exit. */
-            if (tui_capture_pid && current && current->pid == tui_capture_pid) {
+            if ((tui_capture_pid && current && current->pid == tui_capture_pid)
+                || (tui_capture_group && current && current->group == tui_capture_group)) {
+                if (!user_range(r->ebx, sizeof(tui_capture_cells), 0)) {
+                    break;
+                }
                 memcpy(tui_capture_cells, (void*)r->ebx, sizeof(tui_capture_cells));
                 tui_capture_dirty = 1;
                 r->eax = 0;
@@ -2012,10 +2272,13 @@ void syscall_dispatch(syscall_regs_t* r) {
             r->eax = 0;
             return;
         case 8: { /* Raw key: 0 poll, 1 wait, 2 wait at most one timer tick. */
-            if (key_inject_pid && current && current->pid == key_inject_pid && key_injected) {
+            if (key_injected && current
+                && ((key_inject_pid && current->pid == key_inject_pid)
+                    || (key_inject_group && current->group == key_inject_group))) {
                 int forwarded = key_injected;
                 key_injected = 0;
                 key_inject_pid = 0;
+                key_inject_group = 0;
                 r->eax = forwarded;
                 return;
             }
@@ -2171,11 +2434,15 @@ void syscall_dispatch(syscall_regs_t* r) {
         }
         case 5: { /* Grow-only page-backed user heap. malloc/free live in userspace. */
             u32 size = r->ebx;
-            if (!size || size > USER_HEAP_LIMIT - user_heap_end) {
+            if (!size) {
                 r->eax = 0;
                 return;
             }
             size = (size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+            if (size > USER_HEAP_LIMIT - user_heap_end) {
+                r->eax = 0;
+                return;
+            }
             u32 start = user_heap_end;
             for (u32 n = 0; n < size; n += PAGE_SIZE) {
                 if (!vmm_user_page(space, user_heap_end, 1)) {

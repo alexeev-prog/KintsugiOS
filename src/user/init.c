@@ -297,6 +297,10 @@ static void ensure_ksersys(void) {
             }
         }
     }
+    /* Reap the crashed supervisor before reusing its process-table slot. */
+    if (ksersys_pid > 0) {
+        wait(ksersys_pid);
+    }
     char* args[] = { "ksersys", "--supervise", 0 };
     ksersys_pid = spawn("/bin/KSERSYS.ELF", 2, args);
 }

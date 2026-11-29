@@ -14,6 +14,7 @@ typedef struct {
 
 static cache_entry_t cache[BLOCK_CACHE_ENTRIES];
 static u32 clock_hand;
+static u32 partition_start, partition_count;
 
 static int flush_entry(cache_entry_t* entry) {
     if (!entry->valid || !entry->dirty) {
@@ -62,9 +63,17 @@ static cache_entry_t* obtain(u32 sector) {
     return entry;
 }
 
+static u32 absolute_sector(u32 sector) {
+    return partition_start + sector;
+}
+
+static int sector_out_of_range(u32 sector) {
+    return partition_count && sector >= partition_count;
+}
+
 int block_read(u32 sector, void* buffer) {
     cache_entry_t* entry;
-    if (!buffer || !(entry = obtain(sector))) {
+    if (!buffer || sector_out_of_range(sector) || !(entry = obtain(absolute_sector(sector)))) {
         return -1;
     }
     memcpy(buffer, entry->data, FS_BLOCK_SIZE);
@@ -73,7 +82,7 @@ int block_read(u32 sector, void* buffer) {
 
 int block_write(u32 sector, const void* buffer) {
     cache_entry_t* entry;
-    if (!buffer || !(entry = obtain(sector))) {
+    if (!buffer || sector_out_of_range(sector) || !(entry = obtain(absolute_sector(sector)))) {
         return -1;
     }
     memcpy(entry->data, buffer, FS_BLOCK_SIZE);
@@ -93,4 +102,25 @@ int block_sync(void) {
 void block_invalidate(void) {
     memset(cache, 0, sizeof(cache));
     clock_hand = 0;
+}
+
+int block_set_partition(u32 start_lba, u32 sector_count) {
+    /* Dirty cache entries are keyed by absolute sector: flush before changing
+     * the window, then drop stale entries. */
+    if (block_sync()) {
+        return -1;
+    }
+    block_invalidate();
+    partition_start = start_lba;
+    partition_count = sector_count;
+    return 0;
+}
+
+void block_partition(u32* start_lba, u32* sector_count) {
+    if (start_lba) {
+        *start_lba = partition_start;
+    }
+    if (sector_count) {
+        *sector_count = partition_count;
+    }
 }

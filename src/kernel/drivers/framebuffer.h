@@ -10,6 +10,11 @@ typedef struct {
 void framebuffer_init(void);
 const framebuffer_info_t* framebuffer_get_info(void);
 void framebuffer_clear(u32 rgb);
+/* Optional LFB back buffer: drawing goes to shadow memory, present() copies
+ * the accumulated dirty rows to the linear framebuffer in a single pass. */
+int framebuffer_enable_backbuffer(void);
+void framebuffer_disable_backbuffer(void);
+void framebuffer_present(void);
 void framebuffer_pixel(u32 x, u32 y, u32 rgb);
 void framebuffer_rect(u32 x, u32 y, u32 width, u32 height, u32 rgb);
 void framebuffer_cell(u32 x, u32 y, u8 glyph, u8 attr, int cursor);

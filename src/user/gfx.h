@@ -39,6 +39,9 @@ enum {
     GUI_THEME_GRAPHITE,
     GUI_THEME_OCEAN,
     GUI_THEME_SOLAR,
+    GUI_THEME_LIGHT,
+    GUI_THEME_DARK,
+    GUI_THEME_BORLAND,
     GUI_THEME_COUNT
 };
 
@@ -65,6 +68,9 @@ void gfx_hline(gfx_surface* surface, int x, int y, int width, u32 color);
 void gfx_vline(gfx_surface* surface, int x, int y, int height, u32 color);
 void gfx_line(gfx_surface* surface, int x0, int y0, int x1, int y1, int size, u32 color);
 void gfx_blit(
+    gfx_surface* destination, int x, int y, const gfx_surface* source, int sx, int sy, int width, int height);
+/* Source-over alpha compositing. Source pixels are 0xAARRGGBB. */
+void gfx_blit_rgba(
     gfx_surface* destination, int x, int y, const gfx_surface* source, int sx, int sy, int width, int height);
 void gfx_blit_scale(
     gfx_surface* destination,
@@ -95,6 +101,8 @@ void gfx_text_wrapped(
 void gfx_cell(gfx_surface* surface, int x, int y, unsigned char character, unsigned char attribute);
 int gfx_text_width(const char* text);
 void gfx_bevel(gfx_surface* surface, int x, int y, int width, int height, int raised);
+/* Integer-only vertical gradient (no FPU in the GUI build). */
+void gfx_gradient_v(gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom);
 void gfx_groupbox(gfx_surface* surface, int x, int y, int width, int height, const char* label);
 void gfx_slider(
     gfx_surface* surface, int x, int y, int width, int height, int value, int maximum, int active);

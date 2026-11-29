@@ -119,6 +119,11 @@ static void split(mem_block_t* b, u32 size) {
         return;
     }
     mem_block_t* rest = (mem_block_t*)((u8*)(b + 1) + size);
+    /* Never write a header past the committed (and mapped) heap. A stale
+     * size here used to fault in kernel mode with cr2 inside the heap. */
+    if ((u32)rest + sizeof(*rest) > heap_current_end) {
+        return;
+    }
     *rest =
         (mem_block_t){ .size = b->size - size - sizeof(*b), .next = b->next, .magic = MAGIC, .is_free = 1 };
     b->size = size;

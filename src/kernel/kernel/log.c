@@ -122,6 +122,9 @@ __attribute__((noreturn)) void panic(const char* message, const registers_t* r) 
             ((volatile u16*)0xb8000)[i] = cell;
         }
     }
+    /* A panic may happen while the GUI owns a back buffer: publish the
+     * diagnostic console so it is actually visible on the LFB. */
+    framebuffer_present();
     for (;;) {
         __asm__ volatile("hlt");
     }

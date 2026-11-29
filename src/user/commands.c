@@ -626,20 +626,39 @@ int main(int argc, char** argv) {
     }
     return 0;
 #elif COMMAND == 19
-    /* date - uptime-based clock while no CMOS clock driver is present. */
+    /* date - CMOS wall clock with an uptime fallback when RTC is absent. */
     {
-        kos_desktop_info info = { 0 };
-        syscall(KOS_SYS_DESKTOP, (u32)&info, 0, 0, 0);
-        u32 seconds = info.uptime;
-        print("KintsugiOS uptime ");
-        number(seconds / 86400);
-        print("d ");
-        number((seconds / 3600) % 24);
-        print("h ");
-        number((seconds / 60) % 60);
-        print("m ");
-        number(seconds % 60);
-        print("s\n");
+        u32 packed = kos_rtc();
+        if (!packed) {
+            kos_desktop_info info = { 0 };
+            syscall(KOS_SYS_DESKTOP, (u32)&info, 0, 0, 0);
+            u32 seconds = info.uptime;
+            print("KintsugiOS uptime ");
+            number(seconds / 86400);
+            print("d ");
+            number((seconds / 3600) % 24);
+            print("h ");
+            number((seconds / 60) % 60);
+            print("m ");
+            number(seconds % 60);
+            print("s\n");
+        } else {
+            print("KintsugiOS time ");
+            number(packed >> 16);
+            print(":");
+            u32 minute = (packed >> 8) & 0xff;
+            if (minute < 10) {
+                print("0");
+            }
+            number(minute);
+            print(":");
+            u32 second = packed & 0xff;
+            if (second < 10) {
+                print("0");
+            }
+            number(second);
+            print("\n");
+        }
     }
     return 0;
 #elif COMMAND == 20

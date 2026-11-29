@@ -27,6 +27,8 @@ void memory_init(void);
 u32 pmm_alloc_page(void);
 int pmm_free_page(u32 address);
 int vmm_map_page(u32 virtual_address, u32 physical_address, u32 flags);
+/* Map an uncached MMIO page (e.g. LAPIC) above the managed PMM range. */
+int vmm_map_mmio(u32 virtual_address, u32 physical_address);
 int vmm_unmap_page(u32 virtual_address);
 u32 vmm_translate(u32 address);
 memory_stats_t memory_stats(void);

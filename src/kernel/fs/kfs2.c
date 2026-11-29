@@ -295,10 +295,37 @@ static int write_op(const char* p, u32 off, const void* b, u32 size) {
     if (n.directory) {
         return VFS_EISDIR;
     }
-    if (off + size > n.size) {
-        return VFS_ENOSPC;
-    }
     u8 sec[512];
+    u32 needed = off + size;
+    if (needed > n.size) {
+        /* A regular write() must be able to grow a file: allocate enough
+         * sectors, preserve the old prefix and update the inode. */
+        u32 need = (needed + 511) / 512;
+        if (!need) {
+            need = 1;
+        }
+        if (need > n.sectors) {
+            u32 first;
+            if (alloc_sectors(need, &first)) {
+                return VFS_ENOSPC;
+            }
+            for (u32 j = 0; j < n.sectors; ++j) {
+                if (sec_read(n.first + j, sec)) {
+                    return VFS_EIO;
+                }
+                if (sec_write(first + j, sec)) {
+                    return VFS_EIO;
+                }
+                bit_set(n.first + j, 0);
+            }
+            n.first = first;
+            n.sectors = need;
+        }
+        n.size = needed;
+        if (inode_put(i, &n)) {
+            return VFS_EIO;
+        }
+    }
     u32 done = 0;
     while (done < size) {
         if (sec_read(n.first + (off + done) / 512, sec)) {

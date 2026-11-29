@@ -1,0 +1,34 @@
+  KASM(1)                       KintsugiOS                       KASM(1)
+
+NAME
+    kasm - minimal x86-32 assembler with ELF32 output
+
+SYNOPSIS
+    kasm [-o OUTPUT.ELF] SOURCE.ASM
+
+DESCRIPTION
+    KASM assembles a small Intel-syntax subset directly into an ELF32 ET_EXEC
+    image loadable by the KintsugiOS ELF loader. It keeps two sections
+    (`.text`, `.data`) and resolves forward label references in a fixup pass.
+
+SYNTAX
+    Labels        name:
+    Sections      section .text / section .data
+    Data          db 1 / dw 256 / dd label
+    Comments      ; text to end of line
+    Numbers       decimal or 0x hexadecimal
+
+INSTRUCTIONS
+    mov/add/sub/cmp/and/or reg, reg|imm
+    xor reg, reg        push/pop/inc/dec reg
+    jmp/call label      je/jne/jl/jg/jle/jge/ja/jb label
+    int imm             nop / ret / hlt
+
+    Registers: eax ecx edx ebx esp ebp esi edi (and 8-bit al..bh for data).
+
+OUTPUT
+    The ELF entry point is `_start` when defined, otherwise the first byte
+    of `.text`. Default output path is /tmp/KASM.OUT.ELF.
+
+SEE ALSO
+    kcc(1), kced(1), docs/C_COMPILER_PLAN.md

@@ -1,0 +1,32 @@
+ KCED(1)                      KintsugiOS                      KCED(1)
+
+NAME
+    kced - Kintsugi Code Editor with syntax highlighting
+
+SYNOPSIS
+    kced [PATH]
+
+DESCRIPTION
+    KCED is a full-screen source-code editor for the Kintsugi TUI. It keeps a
+    line-number gutter, highlights C, assembly and shell source, and preserves
+    the document across save/reopen. Language is detected from the file name
+    extension (.c/.h/.asm/.s/.sh) or selected manually.
+
+KEYBOARD
+    Arrows, Home, End       Move the caret
+    PgUp/PgDn               Move one screen of lines
+    ^S / ^A                 Save / Save as
+    ^Q / Esc                Quit (asks when modified)
+    ^F / ^N                 Find literal text / find next (wraps)
+    ^G                      Go to line number
+    ^Z                      Undo (six snapshots)
+    ^K                      Cycle language: auto, C, ASM, shell
+    ^E                      Help
+    Tab                     Insert four spaces
+
+NOTES
+    Up to 128 KiB per document. Tab always inserts spaces; no tab stops.
+    KCED shares the lexer with KUNED and the TUI colour theme with the shell.
+
+SEE ALSO
+    kuned(1), vik(1)

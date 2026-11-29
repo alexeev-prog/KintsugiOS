@@ -304,7 +304,12 @@ int main(int argc, char** argv) {
             bx += width + 1;
         }
         char clock[16];
-        u32 minutes = (desk.uptime / 60) % 60, hours = (desk.uptime / 3600) % 24;
+        /* CMOS wall clock with uptime fallback, as in the graphical desktop. */
+        u32 rtc = kos_rtc(), hours = (rtc >> 16) & 255, minutes = (rtc >> 8) & 255;
+        if (!rtc) {
+            hours = (desk.uptime / 3600) % 24;
+            minutes = (desk.uptime / 60) % 60;
+        }
         clock[0] = '0' + hours / 10;
         clock[1] = '0' + hours % 10;
         clock[2] = ':';
@@ -312,7 +317,7 @@ int main(int argc, char** argv) {
         clock[4] = '0' + minutes % 10;
         clock[5] = 0;
         tui_text(74, 23, clock, TUI_HEADER);
-        tui_bar(22, "Tab focus | F2 apps | F3 theme | F4 all | Files N/D/R/X | Ctrl+S save");
+        tui_bar(22, "Tab focus | F2 apps | F3 theme | F4 all | F5 refresh | Files N/D/R/X | ^S save");
         tui_present(79, 24);
 
         tui_event e;
@@ -341,6 +346,11 @@ int main(int argc, char** argv) {
                 windows[i].visible = 1;
                 windows[i].minimized = 0;
             }
+        }
+        if (e.key == TUI_F5) {
+            /* Live refresh, like F5 in a modern file manager. Never clears
+             * notes_dirty: unsaved edits must survive a view refresh. */
+            files_refresh();
         }
         /* Single letters are editor text: do not steal them from Notes. */
         if (e.key == 'm' && active != 3) {

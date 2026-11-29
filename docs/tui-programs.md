@@ -66,6 +66,15 @@ path after success). Tab inserts four spaces. Ctrl+E opens help. Basic lexical
 colors distinguish strings, numbers, brackets and semicolon comments, not full
 language grammars. `kuned FILE --readonly` disables editing and saving.
 
+### KCED — code editor
+
+`kced [file]` is the code-oriented editor: permanent line-number gutter,
+language indicator and syntax highlighting for C (`/* */` and `//` comments,
+keywords, numbers, strings), assembly (`;`, directives, registers) and shell
+(`#`, keywords). `^K` cycles auto/C/ASM/shell, `^G` goes to a line, `^F/^N`
+search, `^Z` undoes six snapshots, `^S/^A` save/save-as, `^E` help. Up to
+128 KiB per document. It reuses the shared `syntax.h` lexer.
+
 ### Monitors and launcher
 
 - `kbsm`: live physical memory/heap counters, allocation gauge, process count.

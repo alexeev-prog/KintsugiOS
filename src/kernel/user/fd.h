@@ -21,4 +21,5 @@ int fd_write(fd_table_t* table, int fd, const void* buffer, u32 size);
 int fd_seek(fd_table_t* table, int fd, u32 offset);
 int fd_truncate(fd_table_t* table, int fd, u32 size);
 int fd_stat(fd_table_t* table, int fd, kos_stat* stat);
+int fd_isatty(fd_table_t* table, int fd);
 #endif

@@ -100,13 +100,17 @@ static unsigned char syntax_color(syntax_state* s, const char* text, u32 n, u32 
         return TUI_KEYWORD;
     }
     if (syntax_word(c) && (!i || !syntax_word(text[i - 1]))) {
-        static const char* words[] = { "if",     "else",     "for",     "while",  "return", "static",
-                                       "const",  "int",      "char",    "void",   "struct", "typedef",
-                                       "enum",   "unsigned", "include", "define", "break",  "continue",
-                                       "switch", "case",     "def",     "class",  "import", "from",
-                                       "then",   "fi",       "do",      "done",   "export", "mov",
-                                       "push",   "pop",      "call",    "ret",    "jmp",    "cmp",
-                                       "db",     "dw",       "dd" };
+        static const char* words[] = {
+            "if", "else", "elif", "for", "while", "return", "static", "const", "int", "char", "void",
+            "struct", "typedef", "enum", "unsigned", "signed", "long", "short", "float", "double",
+            "volatile", "register", "extern", "inline", "sizeof", "union", "goto", "switch", "case",
+            "default", "break", "continue", "include", "define", "ifdef", "ifndef", "endif", "undef",
+            "def", "class", "import", "from", "then", "fi", "do", "done", "esac", "function",
+            "local", "export", "echo", "shift", "exit", "mov", "lea", "add", "sub", "xor", "and",
+            "or", "test", "push", "pop", "call", "ret", "jmp", "jz", "jnz", "je", "jne", "cmp",
+            "db", "dw", "dd", "equ", "section", "global", "extern", "bits", "org", "times", "resb",
+            "byte", "word", "dword", "nop", "int", "hlt"
+        };
         u32 end = i;
         while (end < n && syntax_word(text[end])) {
             ++end;

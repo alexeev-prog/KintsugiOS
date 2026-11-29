@@ -255,10 +255,30 @@ static void restore_stdout(void) {
     }
 }
 
-static int start_service(service_def* s) {
-    if (s->pid > 0) {
+/* A recorded PID is only meaningful while the process table still holds it.
+ * Zombies are dead for service-management purposes. */
+static int ksersys_alive(int pid) {
+    if (pid <= 0) {
         return 0;
     }
+    kos_process_info list[16];
+    int count = syscall(16, (u32)list, 16, 0, 0);
+    if (count < 0) {
+        count = 0;
+    }
+    for (int i = 0; i < count && i < 16; ++i) {
+        if (list[i].pid == (unsigned)pid && list[i].state != KOS_PROC_ZOMBIE) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int start_service(service_def* s) {
+    if (s->pid > 0 && ksersys_alive(s->pid)) {
+        return 0;
+    }
+    s->pid = 0; /* stale PID from a previous boot or crash */
     if (uid_now() != 0 && s->system) {
         return -1;
     }
@@ -320,20 +340,16 @@ static int stop_service(service_def* s) {
         return 0;
     }
     int result = kill(s->pid);
-    for (int attempt = 0; attempt < 30; ++attempt) {
-        kos_process_info list[16];
-        int count = syscall(16, (u32)list, 16, 0, 0);
-        int alive = 0;
-        for (int i = 0; i < count; ++i) {
-            if (list[i].pid == (unsigned)s->pid && list[i].state != 4) {
-                alive = 1;
-                break;
-            }
-        }
-        if (!alive) {
-            break;
-        }
+    if (result < 0) {
+        /* Permission or ESRCH: never block in wait() on a process we cannot stop. */
+        return result;
+    }
+    int attempts = 0;
+    while (ksersys_alive(s->pid) && attempts++ < 30) {
         syscall(KOS_SYS_SLEEP, 20, 0, 0, 0);
+    }
+    if (ksersys_alive(s->pid)) {
+        return -1;
     }
     wait(s->pid);
     s->pid = 0;
@@ -648,7 +664,8 @@ static void cli(int argc, char** argv) {
             service_def* s = &services[i];
             print(s->name);
             u32 n = 0;
-            while (n < 21 - tui_len(s->name)) {
+            int used = tui_len(s->name);
+            while (n < (used < 21 ? (u32)(21 - used) : 0)) {
                 write_all(1, " ", 1);
                 ++n;
             }
@@ -681,8 +698,7 @@ static void cli(int argc, char** argv) {
             print("start failed\n");
         }
     } else if (same(command, "stop")) {
-        stop_service(s);
-        print("stopped\n");
+        print(stop_service(s) >= 0 ? "stopped\n" : "stop failed\n");
     } else if (same(command, "restart")) {
         stop_service(s);
         if (start_service(s) > 0) {
@@ -713,7 +729,7 @@ static void cli(int argc, char** argv) {
         const char* scope = argc >= 4 ? argv[4] : "user";
         fresh->system = same(scope, "system");
         tui_copy(
-            fresh->account, argc >= 5 ? argv[5] : (fresh->system ? "root" : "user"), sizeof(fresh->account));
+            fresh->account, argc >= 6 ? argv[5] : (fresh->system ? "root" : "user"), sizeof(fresh->account));
         fresh->autostart = fresh->restart = 0;
         fresh->enabled = 1;
         fresh->pid = 0;

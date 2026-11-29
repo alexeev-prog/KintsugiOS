@@ -2,15 +2,20 @@
 
 #include "../cpu/isr.h"
 #include "../drivers/ata_pio.h"
+#include "../drivers/atapi.h"
 #include "../drivers/audio.h"
 #include "../drivers/framebuffer.h"
 #include "../drivers/mouse.h"
+#include "../drivers/pci.h"
 #include "../drivers/screen_output_switch.h"
 #include "../drivers/terminal.h"
 #include "../fs/ext2.h"
+#include "../fs/block.h"
 #include "../fs/fat12.h"
 #include "../fs/kfs2.h"
 #include "../fs/kfs3.h"
+#include "../fs/iso9660.h"
+#include "../fs/mbr.h"
 #include "../kklibc/kklibc.h"
 #include "../mm/memory.h"
 #include "../shell/shell.h"
@@ -58,9 +63,11 @@ void kmain(void) {
     irq_install();
     log_event("INFO", "drivers", "PIT 50 Hz, PC speaker audio and PS/2 keyboard IRQ handlers installed");
     detect_cpu();
+    pci_log();
     detect_memory();
     log_event("DEBUG", "ata", "Probing primary legacy ATA channel, polling LBA28");
     ata_pio_init();
+    int partitioned = mbr_detect_and_select();
     fs_ready = ext2_init();
     if (!fs_ready) {
         log_event("WARN", "filesystem", "ext2 unavailable; trying KFS2 native backend");
@@ -69,6 +76,21 @@ void kmain(void) {
     if (!fs_ready) {
         log_event("WARN", "filesystem", "KFS2 unavailable; trying legacy FAT12 backend");
         fat12_init();
+        fs_ready = fat12_is_mounted();
+    }
+    /* A selected partition may not contain a supported filesystem: retry the
+     * whole disk before falling back to the rescue shell. */
+    if (partitioned && !fs_ready) {
+        log_event("WARN", "mbr", "no supported filesystem on partition; retrying whole disk");
+        block_set_partition(0, 0);
+        fs_ready = ext2_init();
+        if (!fs_ready) {
+            fs_ready = kfs2_init();
+        }
+        if (!fs_ready) {
+            fat12_init();
+            fs_ready = fat12_is_mounted();
+        }
     }
     log_write(
         ext2_is_mounted()        ? "[INFO] ext2 mounted as root\n"
@@ -78,6 +100,8 @@ void kmain(void) {
     if (fs_ready) {
         auth_init();
         kfs3_init();
+        atapi_init();
+        iso9660_init();
         vfs_meta_load();
         gfxwm_init();
     }

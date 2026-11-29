@@ -1,5 +1,3 @@
-#include "kfs3.h"
-
 #include "../../user/ioabi.h"
 #include "../drivers/terminal.h"
 #include "../kklibc/kklibc.h"
@@ -7,9 +5,32 @@
 #include "../user/auth.h"
 #include "../user/process.h"
 #include "../user/vfs_meta.h"
+#include "iso9660.h"
+#include "kfs3.h"
 #include "vfs.h"
+#include "../drivers/tty.h"
 
 static int active;
+
+/* /cd is a read-only ISO9660 mount implemented by the pseudo layer. */
+static int iso_cli_path(const char* absolute, char* out, u32 capacity) {
+    if (!iso9660_mounted() || !absolute || absolute[0] != '/' || absolute[1] != 'c' || absolute[2] != 'd') {
+        return 0;
+    }
+    const char* rest = absolute + 3;
+    if (*rest && *rest != '/') {
+        return 0;
+    }
+    u32 n = 0;
+    if (!*rest) {
+        out[n++] = '/';
+    }
+    while (*rest && n + 1 < capacity) {
+        out[n++] = *rest++;
+    }
+    out[n] = 0;
+    return 1;
+}
 
 static char lower_ascii(char c) {
     return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
@@ -23,12 +44,8 @@ static int same_ci(const char* a, const char* b) {
     return lower_ascii(*a) == lower_ascii(*b);
 }
 
-/* Prefix match on whole path components. */
-static int prefix(const char* path, const char* root) {
-    u32 n = strlen(root);
-    return !strncmp(path, root, n) && (path[n] == '/' || !path[n]);
-}
-
+/* Case-insensitive prefix match on whole path components: well-known roots
+ * (/home, /etc, /tmp ...) behave the same on POSIX and Windows-style names. */
 static int prefix_ci(const char* path, const char* root) {
     for (u32 i = 0; root[i]; ++i) {
         if (!path[i] || lower_ascii(path[i]) != lower_ascii(root[i])) {
@@ -79,7 +96,15 @@ int kfs3_translate(const char* in, char out[256]) {
                                       "/dev",  "/proc", "/root", "/boot", "/man", "/bin" };
     for (u32 i = 0; i < sizeof(from) / sizeof(from[0]); ++i) {
         u32 n = strlen(from[i]);
-        if (!strncmp(in, from[i], n) && (in[n] == '/' || !in[n])) {
+        int equal = 1;
+        for (u32 k = 0; k < n; ++k) {
+            if (!in[k] || lower_ascii(in[k]) != lower_ascii(from[i][k])) {
+                equal = 0;
+                break;
+            }
+        }
+        /* Windows/macOS-style well-known folders are case-insensitive. */
+        if (equal && (in[n] == '/' || !in[n])) {
             strcpy(out, to[i]);
             strncat(out, in + n, 255 - strlen(out));
             return 0;
@@ -105,10 +130,10 @@ int kfs3_ensure_home(const char* user) {
 
 /* Owner of a path in the KFS3 namespace. */
 static u32 owner_of(const char* absolute) {
-    if (prefix(absolute, "/root")) {
+    if (prefix_ci(absolute, "/root")) {
         return 0;
     }
-    if (prefix(absolute, "/home")) {
+    if (prefix_ci(absolute, "/home")) {
         const char* name = absolute + 5;
         while (*name == '/') {
             ++name;
@@ -136,10 +161,10 @@ u32 kfs3_owner(const char* absolute) {
 }
 
 static u16 mode_of(const char* absolute, int writable) {
-    if (prefix(absolute, "/tmp")) {
+    if (prefix_ci(absolute, "/tmp")) {
         return writable ? 0666 : 0777;
     }
-    if (prefix(absolute, "/home")) {
+    if (prefix_ci(absolute, "/home")) {
         const char* name = absolute + 5;
         while (*name == '/') {
             ++name;
@@ -155,16 +180,16 @@ static u16 mode_of(const char* absolute, int writable) {
         }
         return writable ? 0600 : 0700;
     }
-    if (prefix(absolute, "/root")) {
+    if (prefix_ci(absolute, "/root")) {
         return writable ? 0600 : 0700;
     }
-    if (prefix(absolute, "/etc") && same_ci(absolute, "/etc/shadow")) {
+    if (prefix_ci(absolute, "/etc") && same_ci(absolute, "/etc/shadow")) {
         return 0600;
     }
-    if (prefix(absolute, "/proc")) {
+    if (prefix_ci(absolute, "/proc")) {
         return writable ? 0400 : 0555;
     }
-    if (prefix(absolute, "/dev")) {
+    if (prefix_ci(absolute, "/dev")) {
         return writable ? 0666 : 0755;
     }
     if (auth_is_system_path(absolute)) {
@@ -190,10 +215,10 @@ int kfs3_permit(const char* absolute, int write) {
         || prefix_ci(absolute, "/dev/TTY") || prefix_ci(absolute, "/dev/CONSOLE")) {
         return 1;
     }
-    if (prefix(absolute, "/proc")) {
+    if (prefix_ci(absolute, "/proc")) {
         return write ? 0 : 1;
     }
-    if (prefix(absolute, "/etc") && same_ci(absolute, "/etc/shadow")) {
+    if (prefix_ci(absolute, "/etc") && same_ci(absolute, "/etc/shadow")) {
         return 0;
     }
     u32 owner = owner_of(absolute);
@@ -206,6 +231,13 @@ int kfs3_permit(const char* absolute, int write) {
     }
     if (euid == owner) {
         return (mode & (write ? 0200 : 0400)) != 0;
+    }
+    /* Group bits matter for multi-user setups: a user in the file owner's
+     * primary group gets 0020/0040 before the world bits are considered. */
+    const auth_user_t* account = auth_by_uid(owner);
+    if (account && process_egid() == account->gid
+        && (mode & (write ? 0020 : 0040))) {
+        return 1;
     }
     return (mode & (write ? 0002 : 0004)) != 0;
 }
@@ -369,6 +401,10 @@ int kfs3_pseudo_stat(const char* absolute, kos_stat* stat) {
     if (!active) {
         return 0;
     }
+    char iso_path[VFS_PATH_MAX];
+    if (iso_cli_path(absolute, iso_path, sizeof(iso_path))) {
+        return iso9660_stat(iso_path, stat) == 0;
+    }
     pseudo_path_t p = classify(absolute);
     if (p.kind == PSEUDO_NONE) {
         return 0;
@@ -432,6 +468,11 @@ int kfs3_pseudo_read(const char* absolute, u32 offset, void* buffer, u32 capacit
     if (!active) {
         return 0;
     }
+    char iso_path[VFS_PATH_MAX];
+    if (iso_cli_path(absolute, iso_path, sizeof(iso_path))) {
+        *handled = 1;
+        return iso9660_read(iso_path, offset, buffer, capacity);
+    }
     pseudo_path_t p = classify(absolute);
     if (p.kind == PSEUDO_NONE) {
         return 0;
@@ -457,7 +498,7 @@ int kfs3_pseudo_read(const char* absolute, u32 offset, void* buffer, u32 capacit
         return (int)capacity;
     }
     if (p.kind == PSEUDO_DEV_TTY) {
-        return 0;
+        return tty_read((char*)buffer, capacity);
     }
     if (p.kind == PSEUDO_PROC_EVENTS) {
         length = (u32)vfs_events_read(scratch, sizeof(scratch) - 1);
@@ -514,6 +555,13 @@ int kfs3_pseudo_write(const char* absolute, u32 offset, const void* buffer, u32 
     if (!active) {
         return 0;
     }
+    char iso_path[VFS_PATH_MAX];
+    if (iso_cli_path(absolute, iso_path, sizeof(iso_path))) {
+        *handled = 1;
+        return VFS_EROFS;
+    }
+    (void)buffer;
+    (void)size;
     pseudo_path_t p = classify(absolute);
     if (p.kind == PSEUDO_NONE) {
         return 0;
@@ -523,12 +571,7 @@ int kfs3_pseudo_write(const char* absolute, u32 offset, const void* buffer, u32 
         return (int)size;
     }
     if (p.kind == PSEUDO_DEV_TTY) {
-        const char* text = buffer;
-        for (u32 i = 0; i < size; ++i) {
-            terminal_putchar(text[i]);
-        }
-        terminal_refresh();
-        return (int)size;
+        return tty_write((const char*)buffer, size);
     }
     return VFS_EROFS;
 }
@@ -552,6 +595,15 @@ static void fill_entry(void* entry, int long_entry, const char* name, int direct
 static int pseudo_readdir_common(const char* absolute, u32* cursor, void* entry, int long_entry) {
     if (!active) {
         return 0;
+    }
+    char iso_path[VFS_PATH_MAX];
+    if (iso_cli_path(absolute, iso_path, sizeof(iso_path))) {
+        kos_long_dirent iso_entry;
+        if (iso9660_readdir(iso_path, cursor, &iso_entry)) {
+            return 0;
+        }
+        fill_entry(entry, long_entry, iso_entry.name, iso_entry.stat.directory, iso_entry.stat.size);
+        return 1;
     }
     pseudo_path_t p = classify(absolute);
     if (p.kind == PSEUDO_DEV) {

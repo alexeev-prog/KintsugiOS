@@ -1,0 +1,44 @@
+  KCC(1)                       KintsugiOS                       KCC(1)
+
+NAME
+    kcc - stage-0 C compiler foothold (lexer, parser, x86-32 emitter)
+
+SYNOPSIS
+    kcc [-o OUTPUT.ELF] [SOURCE.C]
+
+DESCRIPTION
+    KCC compiles a small subset of C into x86-32 machine code. With -o it
+    writes a valid ELF32 executable that runs directly under KintsugiOS.
+    It exists as the bootstrap point for an owned toolchain: each stage
+    (lexer, recursive descent parser, emitter) is independent and bounded.
+
+    Supported subset:
+
+        int main() { int a = 7; int b = 5;
+                     if (a < b) return b - a;
+                     return a + b; }
+
+    C99-flavoured subset: int/char locals, pointers (int *p, &x, *p = v),
+    string literals, if/else, while, for, i++/i--, nested blocks, return,
+    and + - * / == != < <= > >=. Built-ins: printf (compile-time expansion
+    of %d/%u/%x/%c/%s/%%), putchar(c), getchar(), write(fd,buf,len),
+    sleep(ms), exit(code).
+
+OUTPUT
+    Without -o, KCC prints a hexadecimal dump of the generated code.
+    With -o, it writes an ET_EXEC ELF32 image (one R+X PT_LOAD at 0x40000000)
+    containing a _start trampoline and syscall-backed libc thunks. The GUI
+    code editor uses exactly this path via its Build/Run toolbar.
+
+EXIT STATUS
+    0   compilation succeeded
+    1   input file could not be opened
+    2   subset violation (output may be incomplete)
+
+NOTES
+    Code uses the x86 stack as the expression stack and locals at
+    [ebp - 4*(index+1)]. Rel32 branch fields are patched after code generation.
+    No heap allocation: source 16 KiB, code 8 KiB, locals 32, branches 64.
+
+SEE ALSO
+    kced(1), kuned(1), docs/C_COMPILER_PLAN.md, docs/BACKLOG_2026.md

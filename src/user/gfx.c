@@ -138,7 +138,52 @@ static const gui_theme_t themes[GUI_THEME_COUNT] = {
      GFX_RGB(120, 150, 60),
      GFX_RGB(190, 70,  50),
      GFX_RGB(170, 120, 40),
-     0, 1 }
+     0, 1 },
+    /* Light: paper-white controls, high-contrast ink for long reading. */
+    { "Light",
+      GFX_RGB(245, 245, 245),
+      GFX_RGB(150, 150, 150),
+      GFX_RGB(255, 255, 255),
+      GFX_RGB(30,  60, 130),
+      GFX_RGB(255, 255, 255),
+      GFX_RGB(20,  24,  32),
+      GFX_RGB(30,  90, 190),
+      GFX_RGB(224, 232, 242),
+      GFX_RGB(20,  80, 180),
+      GFX_RGB(30,  140, 80),
+      GFX_RGB(200, 60,  50),
+      GFX_RGB(180, 130, 40),
+      0, 0 },
+    /* Dark: neutral graphite with cool accents (IDE-friendly). */
+    { "Dark",
+      GFX_RGB(44,  46,  52),
+      GFX_RGB(20,  22,  26),
+      GFX_RGB(70,  74,  82),
+      GFX_RGB(28,  30,  36),
+      GFX_RGB(228, 232, 238),
+      GFX_RGB(224, 228, 234),
+      GFX_RGB(80,  140, 220),
+      GFX_RGB(24,  26,  30),
+      GFX_RGB(60,  120, 200),
+      GFX_RGB(80,  180, 130),
+      GFX_RGB(210, 90,  80),
+      GFX_RGB(200, 160, 70),
+      1, 0 },
+    /* Borland: classic blue IDE - cyan face, navy title, bright ink. */
+    { "Borland",
+      GFX_RGB(192, 208, 208),
+      GFX_RGB(96,  112, 112),
+      GFX_RGB(224, 240, 240),
+      GFX_RGB(0,   0,   128),
+      GFX_RGB(255, 255, 255),
+      GFX_RGB(0,   32,  96),
+      GFX_RGB(0,   96, 176),
+      GFX_RGB(0,   80, 128),
+      GFX_RGB(0,   64, 160),
+      GFX_RGB(32,  144, 96),
+      GFX_RGB(176, 48,  48),
+      GFX_RGB(176, 128, 32),
+      0, 0 }
 };
 
 void gfx_theme_set(int id) {
@@ -270,13 +315,32 @@ void gfx_fill(gfx_surface* surface, int x, int y, int width, int height, u32 col
     if (!surface || width <= 0 || height <= 0) {
         return;
     }
-    x = clamp_value(x, 0, surface->width);
-    y = clamp_value(y, 0, surface->height);
+    /* Reduce the rectangle before clamping the origin: otherwise a negative
+     * x would paint the full width shifted to the left edge. */
+    if (x < 0) {
+        width += x;
+        x = 0;
+    }
+    if (y < 0) {
+        height += y;
+        y = 0;
+    }
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    if (x >= surface->width || y >= surface->height) {
+        return;
+    }
     if (x + width > surface->width) {
         width = surface->width - x;
     }
     if (y + height > surface->height) {
         height = surface->height - y;
+    }
+    if (x == 0 && width == surface->width) {
+        /* Full-width spans are one linear string instruction. */
+        fast_fill(surface->pixels + y * surface->width, color, (u32)(width * height));
+        return;
     }
     for (int row = 0; row < height; ++row) {
         fast_fill(surface->pixels + (y + row) * surface->width + x, color, (u32)width);
@@ -383,6 +447,57 @@ void gfx_blit(
     }
 }
 
+void gfx_blit_rgba(
+    gfx_surface* destination,
+    int x,
+    int y,
+    const gfx_surface* source,
+    int sx,
+    int sy,
+    int width,
+    int height) {
+    if (!destination || !source || width <= 0 || height <= 0) {
+        return;
+    }
+    if (x < 0) { sx -= x; width += x; x = 0; }
+    if (y < 0) { sy -= y; height += y; y = 0; }
+    if (sx < 0) { x -= sx; width += sx; sx = 0; }
+    if (sy < 0) { y -= sy; height += sy; sy = 0; }
+    if (sx >= source->width || sy >= source->height
+        || x >= destination->width || y >= destination->height) {
+        return;
+    }
+    int limit = source->width - sx;
+    if (width > limit) width = limit;
+    limit = destination->width - x;
+    if (width > limit) width = limit;
+    limit = source->height - sy;
+    if (height > limit) height = limit;
+    limit = destination->height - y;
+    if (height > limit) height = limit;
+    for (int row = 0; row < height; ++row) {
+        u32* dst = destination->pixels + (y + row) * destination->width + x;
+        const u32* src = source->pixels + (sy + row) * source->width + sx;
+        for (int col = 0; col < width; ++col) {
+            u32 pixel = src[col];
+            u32 alpha = pixel >> 24;
+            if (!alpha) {
+                continue;
+            }
+            if (alpha == 255) {
+                dst[col] = pixel & 0x00ffffffu;
+                continue;
+            }
+            u32 back = dst[col];
+            unsigned inv = 255 - alpha;
+            unsigned r = ((pixel >> 16 & 255) * alpha + (back >> 16 & 255) * inv + 127) / 255;
+            unsigned g = ((pixel >> 8 & 255) * alpha + (back >> 8 & 255) * inv + 127) / 255;
+            unsigned b = ((pixel & 255) * alpha + (back & 255) * inv + 127) / 255;
+            dst[col] = (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
 /* Blit a source rectangle into the destination with a fixed-point scale
  * factor of num/den (quarters: factor 1.0 is num=4, den=4). Values below one
  * allow the window open/close animations to shrink and grow. */
@@ -438,8 +553,14 @@ void gfx_blit_scale(
     if (real_dh < 1) {
         real_dh = 1;
     }
+    int srow_index = 0, srow_acc = 0;
     for (int e = 0; e < real_dh; ++e) {
-        int srow = sy + (e * den) / num;
+        int srow = sy + srow_index;
+        srow_acc += den;
+        while (srow_acc >= num) {
+            ++srow_index;
+            srow_acc -= num;
+        }
         if (srow < 0) {
             srow = 0;
         }
@@ -448,8 +569,14 @@ void gfx_blit_scale(
         }
         u32* drow = destination->pixels + (dy + e) * destination->width + dx;
         int dmax = real_dw < destination->width - dx ? real_dw : destination->width - dx;
+        int sc_index = 0, sc_acc = 0;
         for (int d = 0; d < dmax; ++d) {
-            int sc = sx + (d * den) / num;
+            int sc = sx + sc_index;
+            sc_acc += den;
+            while (sc_acc >= num) {
+                ++sc_index;
+                sc_acc -= num;
+            }
             if (sc < 0) {
                 sc = 0;
             }
@@ -671,6 +798,20 @@ void gfx_bevel(gfx_surface* surface, int x, int y, int width, int height, int ra
     gfx_vline(surface, x + width - 2, y + 1, height - 2, GFX_FACE);
 }
 
+void gfx_gradient_v(gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom) {
+    if (!surface || width <= 0 || height <= 0) {
+        return;
+    }
+    for (int row = 0; row < height; ++row) {
+        int t = height > 1 ? row * 255 / (height - 1) : 0;
+        u32 color = GFX_RGB(
+            ((top >> 16 & 255) * (255 - t) + (bottom >> 16 & 255) * t) / 255,
+            ((top >> 8 & 255) * (255 - t) + (bottom >> 8 & 255) * t) / 255,
+            ((top & 255) * (255 - t) + (bottom & 255) * t) / 255);
+        gfx_hline(surface, x, y + row, width, color);
+    }
+}
+
 void gfx_groupbox(gfx_surface* surface, int x, int y, int width, int height, const char* label) {
     gfx_fill(surface, x, y, width, height, GFX_FACE);
     gfx_bevel(surface, x, y, width, height, 0);
@@ -752,8 +893,16 @@ void gfx_titlebar_next(gfx_surface* surface, int x, int y, int width, const char
     if (!surface || width < 80) {
         return;
     }
-    /* Raised strip with a recessed centre plate — the NeXTSTEP look. */
-    gfx_fill(surface, x, y, width, 24, active ? GFX_RGB(208, 208, 208) : GFX_FACE);
+    /* Raised strip with a recessed centre plate — the NeXTSTEP look. A
+     * six-level integer gradient gives the metal depth without an FPU. */
+    gfx_gradient_v(
+        surface,
+        x,
+        y,
+        width,
+        24,
+        active ? GFX_RGB(226, 226, 226) : GFX_RGB(206, 206, 206),
+        active ? GFX_RGB(188, 188, 188) : GFX_RGB(176, 176, 176));
     gfx_bevel(surface, x, y, width, 24, 1);
     gfx_fill(surface, x + 60, y + 3, width - 68, 18, active ? GFX_WHITE : GFX_FACE);
     gfx_bevel(surface, x + 60, y + 3, width - 68, 18, 0);

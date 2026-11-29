@@ -932,9 +932,10 @@ static int execute_inner(char* text, command_frame* frame) {
                 print("           printenv cut tr nl rev tac uniq tee yes expr factor\n");
                 print("           cksum od strings cmp realpath truncate mktemp df du\n");
                 print("Perms:   chmod <mode> <path>  chown <user|uid> <path>\n");
-                print("Apps:    ktui kiwi kc kuned kcsv kservices ksersys klisten kfetch\n");
+                print("Apps:    ktui kiwi kc kuned kced pciget kcsv kservices ksersys klisten kfetch\n");
                 print("         gui | kgui - pixel window manager (Win95 style)\n");
                 print("         krrawl kcalc kman kset kpaint kinfo kterm ktmux\n");
+                print("         kcc [FILE.C] - C compiler; kasm [FILE.ASM] - assembler\n");
                 print("Control: if COND; then CMD; else CMD; fi | for V in A B; do CMD; done\n");
                 print("         while COND; do CMD; done | CMD && CMD | CMD || CMD | CMD; CMD\n");
                 print("Launch: name [args] or /bin/NAME.ELF [args]\n");

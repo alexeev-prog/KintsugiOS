@@ -3,6 +3,7 @@
 #include "errors.h"
 #include "gfx.h"
 #include "sysabi.h"
+#include "sysabi.h"
 #include "tuiabi.h"
 
 /* Foreground for surfaces filled with the theme face. A dark theme has a pale
@@ -127,6 +128,10 @@ static int dialog_length;
 static char search_results[MAX_RESULTS][160];
 static int search_count;
 static int dragging, resizing, drag_dx, drag_dy;
+/* During a drag, drag_move() accumulates its rectangles here instead of
+ * presenting them immediately; the frame loop presents them once. */
+static int gui_defer_present;
+static gfx_dirty gui_deferred_dirty = { 0, 0, 0, 0, 0 };
 static int dialog_window_index = -1;
 /* Set when the focused window moved through the keyboard: the old position
  * must be repainted, so the frame cannot use a single-window dirty rect. */
@@ -195,13 +200,13 @@ static void draw_system(gui_window* w, gfx_surface* s, int content_y, int status
 /* Single source of truth for the Programs submenu: drawing, hit testing and
  * keyboard shortcuts all use these tables, so no entry can be unreachable. */
 static const char* const program_names[5][9] = {
-    { "Notepad", "kfetch",  0,          0,         0,           0,         0,       0, 0 },
+    { "Notepad", "kfetch", "KCED",  0,         0,           0,         0,       0, 0 },
     { "KPaint",  "KGED",    0,          0,         0,           0,         0,       0, 0 },
     { "KGFM",    "KGTERM",  "KMonitor", "KSystem", "KServices", "KSersys", "KInfo", 0, 0 },
     { "KMusa",   "KListen", "SoundCtl", 0,         0,           0,         0,       0, 0 },
     { "KRrawl",  "KMines",  "K2048",    "KLife",   "KTmux",     0,         0,       0, 0 }
 };
-static const int program_counts[5] = { 2, 2, 7, 3, 5 };
+static const int program_counts[5] = { 3, 2, 7, 3, 5 };
 
 static int program_count(int category) {
     return category >= 0 && category < 5 ? program_counts[category] : 0;
@@ -327,7 +332,8 @@ static int dirty_rect_hit(gfx_dirty* dirty, int x, int y, int width, int height)
 
 static void dirty_window(gfx_dirty* dirty, gui_window* w) {
     dirty->valid = 0;
-    gfx_dirty_add(dirty, w->x, w->y, w->width, w->height);
+    /* Four-pixel margin covers the focused-window drop shadow. */
+    gfx_dirty_add(dirty, w->x - 4, w->y - 4, w->width + 8, w->height + 8);
 }
 
 static int window_at(int px, int py) {
@@ -1388,6 +1394,194 @@ static u32 icon_ink(u32 color) {
 
 /* Vector pictograms avoid unreadable letter soup at 14..26 px. Every shape is
  * built from the same gfx primitives as the rest of the GUI. */
+/* Lightweight language tagging for the GUI code editor. Only the visible
+ * line is scanned, so the cost is bounded by 80 characters. */
+enum { GUI_LANG_TEXT, GUI_LANG_C, GUI_LANG_ASM, GUI_LANG_SHELL };
+
+static int gui_language_for_path(const char* path) {
+    const char* dot = 0;
+    for (const char* p = path; *p; ++p) {
+        if (*p == '/') {
+            dot = 0;
+        } else if (*p == '.') {
+            dot = p + 1;
+        }
+    }
+    if (!dot) {
+        return GUI_LANG_TEXT;
+    }
+    if (text_equal(dot, "c") || text_equal(dot, "h") || text_equal(dot, "cpp")) {
+        return GUI_LANG_C;
+    }
+    if (text_equal(dot, "asm") || text_equal(dot, "s") || text_equal(dot, "inc")) {
+        return GUI_LANG_ASM;
+    }
+    if (text_equal(dot, "sh") || text_equal(dot, "bat")) {
+        return GUI_LANG_SHELL;
+    }
+    return GUI_LANG_TEXT;
+}
+
+static int gui_word_in(const char* word, const char* const* list, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (text_equal(word, list[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static u32 gui_code_ink(int lang, const char* line, u32 index, u32 length) {
+    static const char* const c_words[] = { "if", "else", "for", "while", "return", "static", "const",
+                                           "int", "char", "void", "struct", "typedef", "enum", "unsigned",
+                                           "switch", "case", "break", "include", "define" };
+    static const char* const asm_words[] = {
+        "mov", "add", "sub", "cmp", "and", "or", "xor", "push", "pop", "inc", "dec",
+        "jmp", "call", "ret", "int", "nop", "hlt", "je", "jne", "jl", "jg", "jle", "jge",
+        "section", ".text", ".data", "db", "dw", "dd", "global", "extern", "bits", "equ",
+        "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp" };
+    static const char* const sh_words[] = { "if", "then", "else", "fi", "for", "do", "done", "while",
+                                            "case", "esac", "echo", "export", "local", "function" };
+    u32 quote = 0, comment = 0;
+    for (u32 i = 0; i < index && i < length; ++i) {
+        char c = line[i];
+        if (comment) {
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = quote == (u32)c ? 0 : (quote ? quote : (u32)c);
+        } else if (c == '\\') {
+            ++i;
+        } else if ((lang == GUI_LANG_C && c == '/' && i + 1 < length && line[i + 1] == '/')
+                   || (lang == GUI_LANG_ASM && c == ';')
+                   || (lang == GUI_LANG_SHELL && c == '#')) {
+            comment = 1;
+        }
+    }
+    char c = line[index];
+    if (comment || (lang == GUI_LANG_C && c == '/' && index + 1 < length && line[index + 1] == '/')) {
+        return GFX_RGB(80, 140, 80);
+    }
+    if (quote || c == '"' || c == '\'') {
+        return GFX_RGB(150, 70, 40);
+    }
+    if (c >= '0' && c <= '9') {
+        return GFX_RGB(140, 60, 160);
+    }
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+        u32 start = index;
+        while (start && ((line[start - 1] >= 'a' && line[start - 1] <= 'z')
+                         || (line[start - 1] >= 'A' && line[start - 1] <= 'Z') || line[start - 1] == '_')) {
+            --start;
+        }
+        u32 end = index;
+        while (end < length && ((line[end] >= 'a' && line[end] <= 'z')
+                                || (line[end] >= 'A' && line[end] <= 'Z') || line[end] == '_')) {
+            ++end;
+        }
+        char word[32];
+        u32 n = 0;
+        for (u32 i = start; i < end && n + 1 < sizeof(word); ++i) {
+            word[n++] = line[i];
+        }
+        word[n] = 0;
+        const char* const* list = lang == GUI_LANG_C ? c_words : lang == GUI_LANG_ASM ? asm_words : sh_words;
+        int count = lang == GUI_LANG_C ? (int)(sizeof(c_words) / sizeof(c_words[0]))
+            : lang == GUI_LANG_ASM     ? (int)(sizeof(asm_words) / sizeof(asm_words[0]))
+                                       : (int)(sizeof(sh_words) / sizeof(sh_words[0]));
+        if (lang && gui_word_in(word, list, count)) {
+            return GFX_RGB(30, 70, 180);
+        }
+    }
+    return GUI_INK;
+}
+
+/* Build/Run toolbar for the integrated C workflow. Buttons live in the
+ * window surface, so hit-test and painter share these exact constants. */
+#define CODE_TOOLBAR_Y 3
+#define CODE_TOOLBAR_H 24
+#define CODE_BUILD_X 14
+#define CODE_BUILD_W 56
+#define CODE_RUN_X 78
+#define CODE_RUN_W 48
+
+/* Build artefacts live in the current account's home. KFS3 treats the
+ * well-known roots case-insensitively, and lowercase names also work on the
+ * legacy FAT12 backend, so this path is valid for every installed user. */
+static void code_build_paths(char* source, u32 capacity, char* binary, u32 binary_capacity) {
+    const char* home = getenv("HOME");
+    if (!home || !*home) {
+        home = "/home/user";
+    }
+    snprintf(source, capacity, "%s/build.c", home);
+    snprintf(binary, binary_capacity, "%s/build.elf", home);
+}
+
+static void code_draw(gui_window* w, gfx_surface* s, int content_y, int status_y) {
+    gfx_fill(s, 8, content_y, w->width - 16, status_y - content_y - 6, GFX_WHITE);
+    gfx_bevel(s, 8, content_y, w->width - 16, status_y - content_y - 6, 0);
+    gfx_button(s, CODE_BUILD_X, content_y + CODE_TOOLBAR_Y, CODE_BUILD_W, 20, "Build", 0);
+    gfx_button(s, CODE_RUN_X, content_y + CODE_TOOLBAR_Y, CODE_RUN_W, 20, "Run", 0);
+    gfx_text(s, CODE_RUN_X + CODE_RUN_W + 10, content_y + 9, "KCC - Kintsugi C", GFX_SHADOW, GFX_WHITE);
+    int code_y = content_y + CODE_TOOLBAR_H;
+    int columns = (w->width - 80) / 12;
+    int rows = (status_y - code_y - 12) / 15;
+    if (columns < 8) {
+        columns = 8;
+    }
+    if (rows < 1) {
+        rows = 1;
+    }
+    int lang = gui_language_for_path(w->file_path);
+    u32 row = 0, line = 1;
+    char buffer[128];
+    u32 length = 0;
+    for (int i = 0; i < w->text_length; ++i) {
+        char ch = w->text[i];
+        if (ch == '\n' || length >= (u32)columns) {
+            if (row >= (u32)w->text_top && row - (u32)w->text_top < (u32)rows) {
+                int y = code_y + 6 + (int)(row - (u32)w->text_top) * 15;
+                char number[16];
+                int n = number_text(number, sizeof(number), line);
+                number[n] = 0;
+                gfx_text(s, 14, y, number, GFX_SHADOW, GFX_WHITE);
+                u32 run = 0;
+                while (run < length) {
+                    u32 ink = gui_code_ink(lang, buffer, run, length);
+                    u32 end = run + 1;
+                    while (end < length && gui_code_ink(lang, buffer, end, length) == ink) {
+                        ++end;
+                    }
+                    char part[128];
+                    u32 npart = 0;
+                    for (u32 k = run; k < end && npart + 1 < sizeof(part); ++k) {
+                        part[npart++] = buffer[k];
+                    }
+                    part[npart] = 0;
+                    gfx_text(s, 14 + 64 + (int)run * 12, y, part, ink, GFX_WHITE);
+                    run = end;
+                }
+            }
+            ++row;
+            ++line;
+            length = 0;
+            if (ch == '\n') {
+                continue;
+            }
+        }
+        if (length + 1 < sizeof(buffer)) {
+            buffer[length++] = ch;
+        }
+    }
+    if (length && row >= (u32)w->text_top && row - (u32)w->text_top < (u32)rows) {
+        gfx_text(s, 14 + 64, code_y + 6 + (int)(row - (u32)w->text_top) * 15, buffer, GUI_INK, GFX_WHITE);
+    }
+    if (row > (u32)rows && w->text_top < (int)row - (int)rows + 1) {
+        w->text_top = (int)row - (int)rows + 1;
+    }
+    gfx_text(s, 10, status_y + 2, "KCED - Kintsugi Code Editor | Build ^B | Run ^R", GUI_INK, GFX_FACE);
+}
+
 static void draw_pictogram(gfx_surface* s, int x, int y, int size, int kind, u32 color) {
     if (size < 12) {
         return;
@@ -1654,7 +1848,7 @@ static void sys_refresh(void) {
         }
         int alive = 0;
         for (int j = 0; j < sys_process_count; ++j) {
-            if (sys_processes[j].pid == sys_service_pids[i] && sys_processes[j].state != 4) {
+            if (sys_processes[j].pid == sys_service_pids[i] && sys_processes[j].state != KOS_PROC_ZOMBIE) {
                 alive = 1;
                 break;
             }
@@ -1707,8 +1901,7 @@ static void draw_system(gui_window* w, gfx_surface* s, int content_y, int status
             while (n < 23 && n + 1 < (int)sizeof(text)) {
                 text[n++] = ' ';
             }
-            const char* states[] = { "-", "ready", "run", "wait", "zombie" };
-            const char* state = p->state <= 4 ? states[p->state] : "?";
+            const char* state = kos_state_name(p->state);
             while (*state && n + 1 < (int)sizeof(text)) {
                 text[n++] = *state++;
             }
@@ -2073,8 +2266,8 @@ static void settings_click(gui_window* w, int lx, int ly) {
     }
     if (w->settings_tab == 0) {
         for (int i = 0; i < GUI_THEME_COUNT; ++i) {
-            int tx = 22 + (i % 4) * 120, ty = panel_y + 18 + (i / 4) * 28;
-            if (lx >= tx && lx < tx + 114 && ly >= ty && ly < ty + 24) {
+            int tx = 22 + (i % 4) * 120, ty = panel_y + 14 + (i / 4) * 24;
+            if (lx >= tx && lx < tx + 114 && ly >= ty && ly < ty + 20) {
                 gfx_theme_set(i);
                 wallpaper_color_a = gui_theme.desktop;
                 wallpaper_color_b = gui_theme.accent;
@@ -2395,25 +2588,26 @@ static void draw_window(gui_window* w) {
         gfx_text(s, 10, status_y + 2, "About KGUI", GUI_INK, GFX_FACE);
     } else if (w->kind == 5) {
         static const char* const short_themes[GUI_THEME_COUNT] = { "Classic", "NeXT",  "Millen", "Human",
-                                                                   "Fruit",   "Graph", "Ocean",  "Solar" };
+                                                                   "Fruit",   "Graph", "Ocean",  "Solar",
+                                                                   "Light",   "Dark",  "Borland" };
         static const char* const setting_tabs[4] = { "Appearance", "Dock", "Sound", "System" };
         for (int i = 0; i < 4; ++i) {
             gfx_tab(s, 14 + i * 116, content_y + 4, 114, 22, setting_tabs[i], w->settings_tab == i);
         }
         int panel_y = content_y + 32;
         if (w->settings_tab == 0) {
-            gfx_groupbox(s, 14, panel_y, w->width - 28, 78, "Theme");
+            gfx_groupbox(s, 14, panel_y, w->width - 28, 88, "Theme");
             for (int i = 0; i < GUI_THEME_COUNT; ++i) {
                 gfx_button(
                     s,
                     22 + (i % 4) * 120,
-                    panel_y + 18 + (i / 4) * 28,
+                    panel_y + 14 + (i / 4) * 24,
                     114,
-                    24,
+                    20,
                     short_themes[i],
                     gfx_theme_id() == i);
             }
-            gfx_groupbox(s, 14, panel_y + 86, w->width - 28, 300, "Wallpaper chooser");
+            gfx_groupbox(s, 14, panel_y + 88, w->width - 28, 300, "Wallpaper chooser");
             for (int i = 0; i < WALLPAPER_COUNT; ++i) {
                 int px, py, pw, ph;
                 settings_preview_rect(i, panel_y, &px, &py, &pw, &ph);
@@ -2565,6 +2759,8 @@ static void draw_window(gui_window* w) {
         draw_monitor(w, s, content_y, status_y);
     } else if (w->kind == 9) {
         draw_system(w, s, content_y, status_y);
+    } else if (w->kind == 10) {
+        code_draw(w, s, content_y, status_y);
     } else {
         gfx_fill(s, 8, content_y, w->width - 16, status_y - content_y - 6, GFX_WHITE);
         gfx_bevel(s, 8, content_y, w->width - 16, status_y - content_y - 6, 0);
@@ -2687,7 +2883,7 @@ static void draw_menu_bar(gfx_surface* back) {
         gfx_bevel(back, x, y, width, height, 1);
         for (int i = 0; i < count; ++i) {
             gfx_text_clipped(
-                back, x + 8, y + 4 + i * 18, width - 16, items[global_menu_column][i], GFX_BLACK, GFX_FACE);
+                back, x + 8, y + 4 + i * 18, width - 16, items[global_menu_column][i], GUI_INK, GFX_FACE);
         }
     }
 }
@@ -2875,9 +3071,9 @@ static void draw_taskbar(gfx_surface* back) {
     }
 
     gfx_bevel(back, tray_x + 2, y + 4, TRAY_WIDTH - 6, 32, 0);
-    gfx_text(back, tray_x + 12, y + 12, gui_language ? "RU" : "EN", GFX_BLACK, 0);
+    gfx_text(back, tray_x + 12, y + 12, gui_language ? "RU" : "EN", GUI_INK, GFX_FACE);
     gfx_vline(back, tray_x + 46, y + 7, 24, GFX_SHADOW);
-    gfx_text(back, tray_x + 56, y + 12, "RAM", GFX_BLACK, 0);
+    gfx_text(back, tray_x + 56, y + 12, "RAM", GUI_INK, GFX_FACE);
     kos_desktop_info info = { 0 };
     syscall(KOS_SYS_DESKTOP, (u32)&info, 0, 0, 0);
     char memory[12];
@@ -2886,11 +3082,11 @@ static void draw_taskbar(gfx_surface* back) {
         memory[m++] = ' ';
     }
     memory[m] = 0;
-    gfx_text(back, tray_x + 100, y + 12, memory, GFX_BLACK, 0);
+    gfx_text(back, tray_x + 100, y + 12, memory, GUI_INK, GFX_FACE);
     gfx_vline(back, tray_x + 170, y + 7, 24, GFX_SHADOW);
     char clock[9];
     system_clock_text(clock, sizeof(clock));
-    gfx_text(back, screen_width - 8 - gfx_text_width(clock), y + 12, clock, GFX_BLACK, 0);
+    gfx_text(back, screen_width - 8 - gfx_text_width(clock), y + 12, clock, GUI_INK, GFX_FACE);
 
     if (gui_toast_until > 0) {
         int toast_width = gfx_text_width(gui_toast) + 24;
@@ -2903,7 +3099,6 @@ static void draw_taskbar(gfx_surface* back) {
         gfx_fill(back, 8, y - 24, toast_width, 20, GFX_RGB(255, 255, 220));
         gfx_bevel(back, 8, y - 24, toast_width, 20, 1);
         gfx_text(back, 14, y - 20, gui_toast, GFX_BLACK, 0);
-        --gui_toast_until;
     }
 }
 
@@ -2957,16 +3152,37 @@ static int dialog_button_pressed(int x, int y, int width, int height) {
         && gui_mouse.y < y + height;
 }
 
-static void draw_dialog(gfx_surface* back) {
+/* Single source of truth for modal geometry: painter, hit-test and overlay
+ * invalidation must agree even on a small screen. */
+static void dialog_rect(int* out_x, int* out_y, int* out_w, int* out_h) {
     int width = 480, height = menu == 3 ? 280 : 180;
-    /* Keep the modal inside the work area on small screens. */
-    if (width > screen_width) {
-        width = screen_width;
+    if (width > screen_width - 8) {
+        width = screen_width - 8;
     }
-    if (height > screen_height - TASKBAR_HEIGHT - MENUBAR_HEIGHT - 8) {
-        height = screen_height - TASKBAR_HEIGHT - MENUBAR_HEIGHT - 8;
+    int work_height = screen_height - TASKBAR_HEIGHT - MENUBAR_HEIGHT - 8;
+    if (height > work_height) {
+        height = work_height;
     }
-    int x = (screen_width - width) / 2, y = (screen_height - height) / 2;
+    if (height < 120) {
+        height = 120;
+    }
+    *out_w = width;
+    *out_h = height;
+    *out_x = (screen_width - width) / 2;
+    *out_y = MENUBAR_HEIGHT + (screen_height - TASKBAR_HEIGHT - MENUBAR_HEIGHT - height) / 2;
+}
+
+static void dialog_buttons(int x, int y, int width, int height, int* cancel_x, int* action_x, int* button_y) {
+    *cancel_x = x + (width - 152) / 2;
+    *action_x = *cancel_x + 80;
+    *button_y = y + height - 42;
+}
+
+static void draw_dialog(gfx_surface* back) {
+    int x, y, width, height;
+    dialog_rect(&x, &y, &width, &height);
+    int cancel_x, action_x, button_y;
+    dialog_buttons(x, y, width, height, &cancel_x, &action_x, &button_y);
     gfx_fill(back, x, y, width, height, GFX_FACE);
     gfx_bevel(back, x, y, width, height, 1);
     gfx_fill(back, x + 2, y + 2, width - 4, 22, GFX_DARK);
@@ -2983,7 +3199,7 @@ static void draw_dialog(gfx_surface* back) {
         gfx_text(back, x + 12, y + 34, "Named:", GFX_BLACK, 0);
         gfx_fill(back, x + 70, y + 32, width - 100, 22, GFX_WHITE);
         gfx_bevel(back, x + 70, y + 32, width - 100, 22, 0);
-        gfx_text(back, x + 76, y + 36, dialog_input, GFX_BLACK, 0);
+        gfx_text_clipped(back, x + 76, y + 36, width - 106, dialog_input, GFX_BLACK, 0);
         gfx_fill(back, x + 12, y + 66, width - 24, height - 120, GFX_WHITE);
         gfx_bevel(back, x + 12, y + 66, width - 24, height - 120, 0);
         for (int i = 0; i < search_count && i < 8; ++i) {
@@ -2991,41 +3207,41 @@ static void draw_dialog(gfx_surface* back) {
         }
         gfx_button(
             back,
-            x + 164,
-            y + height - 42,
+            cancel_x,
+            button_y,
             72,
             26,
             "Cancel",
-            dialog_button_pressed(x + 164, y + height - 42, 72, 26));
+            dialog_button_pressed(cancel_x, button_y, 72, 26));
         gfx_button(
             back,
-            x + 244,
-            y + height - 42,
+            action_x,
+            button_y,
             72,
             26,
             "Search",
-            dialog_button_pressed(x + 244, y + height - 42, 72, 26));
+            dialog_button_pressed(action_x, button_y, 72, 26));
     } else if (menu == 4) {
         gfx_text(back, x + 12, y + 42, "Type the name of a program:", GFX_BLACK, 0);
         gfx_fill(back, x + 12, y + 66, width - 24, 24, GFX_WHITE);
         gfx_bevel(back, x + 12, y + 66, width - 24, 24, 0);
-        gfx_text(back, x + 18, y + 70, dialog_input, GFX_BLACK, 0);
+        gfx_text_clipped(back, x + 18, y + 70, width - 30, dialog_input, GFX_BLACK, 0);
         gfx_button(
             back,
-            x + 164,
-            y + height - 42,
+            cancel_x,
+            button_y,
             72,
             26,
             "Cancel",
-            dialog_button_pressed(x + 164, y + height - 42, 72, 26));
+            dialog_button_pressed(cancel_x, button_y, 72, 26));
         gfx_button(
             back,
-            x + 244,
-            y + height - 42,
+            action_x,
+            button_y,
             72,
             26,
             "OK",
-            dialog_button_pressed(x + 244, y + height - 42, 72, 26));
+            dialog_button_pressed(action_x, button_y, 72, 26));
     } else if (menu == 7 || menu == 8) {
         gfx_text(back, x + 12, y + 42, menu == 8 ? "File name:" : "Name:", GFX_BLACK, 0);
         gfx_fill(back, x + 12, y + 66, width - 24, 24, GFX_WHITE);
@@ -3033,36 +3249,36 @@ static void draw_dialog(gfx_surface* back) {
         if (menu == 8 && !dialog_input[0]) {
             gfx_text(back, x + 18, y + 70, "note.txt", GFX_SHADOW, 0);
         } else {
-            gfx_text(back, x + 18, y + 70, dialog_input, GFX_BLACK, 0);
+            gfx_text_clipped(back, x + 18, y + 70, width - 30, dialog_input, GFX_BLACK, 0);
         }
         if (menu == 8) {
             gfx_text(back, x + 12, y + 104, "Saved in /home/user", GFX_SHADOW, 0);
         }
         gfx_button(
             back,
-            x + 164,
-            y + height - 42,
+            cancel_x,
+            button_y,
             72,
             26,
             "Cancel",
-            dialog_button_pressed(x + 164, y + height - 42, 72, 26));
+            dialog_button_pressed(cancel_x, button_y, 72, 26));
         gfx_button(
             back,
-            x + 244,
-            y + height - 42,
+            action_x,
+            button_y,
             72,
             26,
             "OK",
-            dialog_button_pressed(x + 244, y + height - 42, 72, 26));
+            dialog_button_pressed(action_x, button_y, 72, 26));
     } else {
         gfx_text(back, x + 16, y + 40, "KintsugiOS Pixel GUI", GFX_DARK, 0);
-        gfx_text(back, x + 16, y + 66, "KGFM, KGED, KGTERM, KMonitor, KSystem, KServices", GFX_BLACK, 0);
-        gfx_text(back, x + 16, y + 90, "Tab focus, arrows move, R resize, N minimize", GFX_BLACK, 0);
-        gfx_text(back, x + 16, y + 114, "M maximize, Q exit, S Start, Ctrl+S save", GFX_BLACK, 0);
+        gfx_text(back, x + 16, y + 66, "KGFM, KGED, KGTERM, KMonitor, KSystem, KServices", GUI_INK, GFX_FACE);
+        gfx_text(back, x + 16, y + 90, "Tab focus, arrows move, R resize, N minimize", GUI_INK, GFX_FACE);
+        gfx_text(back, x + 16, y + 114, "M maximize, Q exit, S Start, Ctrl+S save", GUI_INK, GFX_FACE);
         gfx_button(
             back,
             x + (width - 72) / 2,
-            y + height - 42,
+            button_y,
             72,
             26,
             "OK",
@@ -3247,7 +3463,7 @@ static void window_menu_action(gui_window* w, int column, int item) {
         } else if (item == 1) {
             create_window("KGFM - Files", 80, 50, 520, 320, 0);
         } else if (item == 2) {
-            if (w && w->kind == 4) {
+            if (w && (w->kind == 4 || w->kind == 10)) {
                 if (w->file_path[0]) {
                     notepad_save(w, w->file_path);
                 } else {
@@ -3257,7 +3473,7 @@ static void window_menu_action(gui_window* w, int column, int item) {
                 toast("No document to save");
             }
         } else if (item == 3) {
-            open_save_dialog(w && w->kind == 4 ? w : 0);
+            open_save_dialog(w && (w->kind == 4 || w->kind == 10) ? w : 0);
         } else if (item == 4) {
             close_window(w);
         }
@@ -3427,15 +3643,9 @@ static void overlay_bounds(gfx_dirty* out) {
         gfx_dirty_add(out, 62, MENUBAR_HEIGHT, 232, start_menu_height() + 4);
     }
     if (menu >= 3 && menu != 6) {
-        int width = 480, height = menu == 3 ? 280 : 180;
-        if (width > screen_width) {
-            width = screen_width;
-        }
-        int limit = screen_height - TASKBAR_HEIGHT - MENUBAR_HEIGHT - 8;
-        if (height > limit) {
-            height = limit;
-        }
-        gfx_dirty_add(out, (screen_width - width) / 2, (screen_height - height) / 2, width + 4, height + 4);
+        int x, y, width, height;
+        dialog_rect(&x, &y, &width, &height);
+        gfx_dirty_add(out, x, y, width + 4, height + 4);
     }
     if (global_menu_column >= 0) {
         int count = global_menu_count(global_menu_column);
@@ -3590,6 +3800,12 @@ static void cursor_move(int x, int y, gfx_dirty* extra) {
     if (width > 0 && height > 0) {
         gfx_dirty_add(&dirty, left, top, width, height);
     }
+    if (gui_defer_present && extra) {
+        /* Drag path: the frame loop owns the single Present for this frame. */
+        gfx_dirty_add(&gui_deferred_dirty, dirty.left, dirty.top,
+                      dirty.right - dirty.left, dirty.bottom - dirty.top);
+        return;
+    }
     gfx_present_dirty(desktop, 0, 0, &dirty);
 }
 
@@ -3685,6 +3901,12 @@ static void compose(gfx_dirty* dirty) {
             }
             continue;
         }
+        /* Focused window casts a soft 3 px shadow: draw it on the desktop
+         * before the surface so the window itself stays opaque. The damage
+         * box carries a matching margin (see dirty_window). */
+        if ((w - windows) == focused) {
+            gfx_fill(desktop, w->x + 3, w->y + 3, w->width, w->height, GFX_RGB(140, 145, 152));
+        }
         gfx_blit(desktop, w->x, w->y, w->surface, 0, 0, w->width, w->height);
     }
     /* External GUI clients own their own window buffers in the kernel. */
@@ -3713,8 +3935,21 @@ static void compose(gfx_dirty* dirty) {
                 desktop, external[i].x, external[i].y, surface, 0, 0, external[i].width, external[i].height);
         }
     }
-    draw_menu_bar(desktop);
-    draw_taskbar(desktop);
+    /* Skip full-width chrome when the damage rectangle does not touch it.
+     * Both strips issue syscalls, so this is a measurable win during typing. */
+    int menu_dirty = dirty_rect_hit(dirty, 0, 0, screen_width, MENUBAR_HEIGHT);
+    if (global_menu_column >= 0) {
+        int count = global_menu_count(global_menu_column);
+        if (dirty_rect_hit(dirty, 42 + global_menu_column * 64, MENUBAR_HEIGHT, 160, count * 18 + 10)) {
+            menu_dirty = 1;
+        }
+    }
+    if (menu_dirty) {
+        draw_menu_bar(desktop);
+    }
+    if (dirty_rect_hit(dirty, 0, screen_height - TASKBAR_HEIGHT - 8, screen_width, TASKBAR_HEIGHT + 8)) {
+        draw_taskbar(desktop);
+    }
     if (menu == 1 || menu == 2 || menu == 6) {
         draw_start_menu(desktop);
     }
@@ -3736,6 +3971,46 @@ static void drag_begin(gui_window* w);
 static void drag_move(gui_window* w, int old_x, int old_y);
 static void drag_end(void);
 
+/* Every window origin/size passes through this clamp. Order matters: clamp
+ * the size first, then the origin, or the origin can become negative. */
+static void fit_window_rect(int* x, int* y, int* width, int* height) {
+    int max_width = screen_width - 8;
+    int max_height = screen_height - TASKBAR_HEIGHT - MENUBAR_HEIGHT - 8;
+    if (*width > max_width) {
+        *width = max_width;
+    }
+    if (*width < 200) {
+        *width = 200;
+    }
+    if (*height > max_height) {
+        *height = max_height;
+    }
+    if (*height < 120) {
+        *height = 120;
+    }
+    int min_y = MENUBAR_HEIGHT + 2;
+    int max_y = screen_height - TASKBAR_HEIGHT - *height;
+    if (max_y < min_y) {
+        max_y = min_y;
+    }
+    if (*y < min_y) {
+        *y = min_y;
+    }
+    if (*y > max_y) {
+        *y = max_y;
+    }
+    int max_x = screen_width - 4 - *width;
+    if (max_x < 4) {
+        max_x = 4;
+    }
+    if (*x < 4) {
+        *x = 4;
+    }
+    if (*x > max_x) {
+        *x = max_x;
+    }
+}
+
 static gui_window* create_window(const char* title, int x, int y, int width, int height, int kind) {
     for (int i = 0; i < MAX_WINDOWS; ++i) {
         if (windows[i].used) {
@@ -3748,18 +4023,7 @@ static gui_window* create_window(const char* title, int x, int y, int width, int
         }
         /* Keep every window inside the work area: menu bar on top, task bar
          * on bottom. Nothing may be placed out of bounds. */
-        if (x < 0) {
-            x = 0;
-        }
-        if (y < MENUBAR_HEIGHT + 2) {
-            y = MENUBAR_HEIGHT + 2;
-        }
-        if (width > screen_width - x) {
-            x = screen_width - width;
-        }
-        if (y + height > screen_height - TASKBAR_HEIGHT) {
-            y = screen_height - TASKBAR_HEIGHT - height;
-        }
+        fit_window_rect(&x, &y, &width, &height);
         w->used = 1;
         w->x = x;
         w->y = y;
@@ -3788,6 +4052,18 @@ static gui_window* create_window(const char* title, int x, int y, int width, int
             w->color = GFX_BLACK;
         } else if (kind == 2) {
             term_shell_banner(w);
+        } else if (kind == 10) {
+            /* A runnable first program: Build produces an ELF, Run prints the
+             * line through the KCC syscall libc so the loop is visible. */
+            static const char code_template[] =
+                "int main() {\n"
+                "    putchar('H');\n"
+                "    putchar('i');\n"
+                "    putchar('\\n');\n"
+                "    return 0;\n"
+                "}\n";
+            text_copy(w->text, sizeof(w->text), code_template);
+            w->text_length = text_length(w->text);
         }
         if (kind == 9) {
             sys_refresh_frame = POLL_INTERVAL - 1;
@@ -4063,6 +4339,12 @@ static void launch_category_item(int category, int item) {
         if (!activate_window_kind(4, "Notepad")) {
             create_window("Notepad", 700, 400, 520, 320, 4);
         }
+    } else if (text_equal(name, "KCED")) {
+        /* create_window() installs the runnable Build/Run template. */
+        gui_window* editor = activate_window_kind(10, "KCED - Code Editor");
+        if (!editor) {
+            create_window("KCED - Code Editor", 120, 60, 720, 460, 10);
+        }
     } else if (text_equal(name, "KMonitor")) {
         if (!activate_window_kind(8, "KMonitor")) {
             create_window("KMonitor", 380, 120, 560, 400, 8);
@@ -4077,6 +4359,18 @@ static void launch_category_item(int category, int item) {
 }
 
 static void run_program(const char* name) {
+    /* KCED is a native GUI document, not a terminal program: launching it by
+     * name must open its editor window, otherwise Build/Run never appears. */
+    if (text_equal_ci(name, "KCED")) {
+        gui_window* editor = activate_window_kind(10, "KCED - Code Editor");
+        if (!editor) {
+            editor = create_window("KCED - Code Editor", 120, 60, 720, 460, 10);
+        }
+        if (editor) {
+            raise_window((int)(editor - windows));
+        }
+        return;
+    }
     /* An external GUI client with the same name is already running: raise it
      * instead of spawning a second copy in the terminal. */
     kos_gui_window_info external[8];
@@ -4112,6 +4406,25 @@ static void run_program(const char* name) {
     split_command(command, argv, &argc);
     if (argc) {
         term_launch(term, argv[0], argv, argc);
+    }
+}
+
+/* Shared by the Build/Run toolbar and the ^B/^R shortcuts. */
+static void code_build_action(gui_window* w, int run) {
+    char source[160], binary[160], command[384];
+    code_build_paths(source, sizeof(source), binary, sizeof(binary));
+    /* Save first: KCC reads exactly the file the editor just wrote. */
+    notepad_save(w, source);
+    /* .asm sources go through KASM, everything else through KCC. */
+    u32 length = text_length(source);
+    int is_asm = length >= 4 && text_equal(source + length - 4, ".asm");
+    if (run) {
+        run_program(binary);
+        toast("Running in KGTERM");
+    } else {
+        snprintf(command, sizeof(command), "%s %s -o %s", is_asm ? "kasm" : "kcc", source, binary);
+        run_program(command);
+        toast(is_asm ? "Assembling in KGTERM" : "Building in KGTERM");
     }
 }
 
@@ -4180,6 +4493,14 @@ int main(int argc, char** argv) {
         ++gui_frame;
         kos_mouse mouse;
         int changed = 0;
+        /* Toast lifetime belongs to the event pump, not to a painter: a
+         * one-off notification must expire even when nothing else changes. */
+        if (gui_toast_until > 0) {
+            --gui_toast_until;
+            if (!gui_toast_until) {
+                changed = 1;
+            }
+        }
         syscall(KOS_SYS_MOUSE, (u32)&mouse, 0, 0, 0);
         int old_x = gui_mouse.x, old_y = gui_mouse.y;
         int mouse_changed = mouse.x != gui_mouse.x || mouse.y != gui_mouse.y
@@ -4194,7 +4515,19 @@ int main(int argc, char** argv) {
             int only_motion =
                 (mouse.buttons == previous_buttons && !mouse.wheel && (mouse.x != old_x || mouse.y != old_y));
             if (only_motion) {
-                cursor_move(mouse.x, mouse.y, 0);
+                if (dragging && drag_backup) {
+                    /* A window drag owns the desktop: drag_move() blits the
+                     * backdrop and the window into `desktop` and accumulates
+                     * one damage rectangle for the frame loop. Presenting the
+                     * cursor here would flush a half-moved frame (the cursor
+                     * restores pixels captured over the old window position)
+                     * and leaves a trail behind the moving window. Let the
+                     * single deferred Present at the end of this frame apply
+                     * both the window motion and the cursor atomically. */
+                    changed = 1;
+                } else {
+                    cursor_move(mouse.x, mouse.y, 0);
+                }
                 if (context_open) {
                     int mx, my, mw, mh;
                     context_menu_rect(&mx, &my, &mw, &mh);
@@ -4218,6 +4551,32 @@ int main(int argc, char** argv) {
         unsigned released = previous_buttons & ~mouse.buttons;
         previous_buttons = mouse.buttons;
         int key = syscall(8, 0, 0, 0, 0);
+        /* Editor build shortcuts must be handled before the `!typing` gate.
+         * After a build the terminal takes focus, so fall back to the open
+         * code editor instead of dropping ^R just because KGTERM is active. */
+        if (key == 2 || key == 18) {
+            int editor = focused >= 0 && windows[focused].used && windows[focused].kind == 10
+                ? focused
+                : -1;
+            if (editor < 0) {
+                for (int i = 0; i < MAX_WINDOWS; ++i) {
+                    if (windows[i].used && windows[i].kind == 10) {
+                        editor = i;
+                        break;
+                    }
+                }
+            }
+            if (editor >= 0) {
+                code_build_action(&windows[editor], key == 18);
+                key = 0;
+                changed = 1;
+            }
+        }
+        if (key == 5) { /* Ctrl+E opens (or raises) the GUI code editor. */
+            run_program("KCED");
+            key = 0;
+            changed = 1;
+        }
         if (cli_child_pid > 0) {
             ++cli_frames;
             if (cli_poll(cli_window)) {
@@ -4229,7 +4588,7 @@ int main(int argc, char** argv) {
                 int count = syscall(16, (u32)list, 16, 0, 0);
                 alive = 0;
                 for (int i = 0; i < count && i < 16; ++i) {
-                    if (list[i].pid == (u32)cli_child_pid && list[i].state != 4) {
+                    if (list[i].pid == (u32)cli_child_pid && list[i].state != KOS_PROC_ZOMBIE) {
                         alive = 1;
                         break;
                     }
@@ -4254,7 +4613,7 @@ int main(int argc, char** argv) {
                 int count = syscall(16, (u32)list, 16, 0, 0);
                 alive = 0;
                 for (int i = 0; i < count && i < 16; ++i) {
-                    if (list[i].pid == (u32)tui_child_pid && list[i].state != 4) {
+                    if (list[i].pid == (u32)tui_child_pid && list[i].state != KOS_PROC_ZOMBIE) {
                         alive = 1;
                         break;
                     }
@@ -4284,7 +4643,7 @@ int main(int argc, char** argv) {
             int count = syscall(16, (u32)list, 16, 0, 0);
             int alive = 0;
             for (int i = 0; i < count && i < 16; ++i) {
-                if (list[i].pid == (u32)gui_child_pid && list[i].state != 4) {
+                if (list[i].pid == (u32)gui_child_pid && list[i].state != KOS_PROC_ZOMBIE) {
                     alive = 1;
                     break;
                 }
@@ -4331,6 +4690,7 @@ int main(int argc, char** argv) {
 
         gui_window* focused_window = focused >= 0 ? &windows[focused] : 0;
 
+        gui_defer_present = (dragging && drag_backup != 0);
         if (dragging && (mouse.buttons & 1) && focused_window && !focused_window->maximized) {
             int nx = mouse.x - drag_dx, ny = mouse.y - drag_dy;
             if (nx < 0) {
@@ -4366,11 +4726,19 @@ int main(int argc, char** argv) {
         if (resizing && (mouse.buttons & 1) && focused_window && !focused_window->maximized) {
             int nw = mouse.x - focused_window->x + 8;
             int nh = mouse.y - focused_window->y + 8;
+            int max_w = screen_width - 4 - focused_window->x;
+            int max_h = screen_height - TASKBAR_HEIGHT - focused_window->y;
+            if (nw > max_w) {
+                nw = max_w;
+            }
+            if (nh > max_h) {
+                nh = max_h;
+            }
             if (nw < 200) {
                 nw = 200;
             }
-            if (nh < 160) {
-                nh = 160;
+            if (nh < 120) {
+                nh = 120;
             }
             if (nw != focused_window->width || nh != focused_window->height) {
                 focused_window->width = nw;
@@ -4384,20 +4752,23 @@ int main(int argc, char** argv) {
         }
 
         if (menu >= 3 && menu != 6) {
-            int dx = (screen_width - 480) / 2, dy = (screen_height - (menu == 3 ? 280 : 180)) / 2;
-            int button_y = dy + (menu == 3 ? 238 : 138);
+            int dx, dy, dw, dh;
+            dialog_rect(&dx, &dy, &dw, &dh);
+            int cancel_x, action_x, button_y;
+            dialog_buttons(dx, dy, dw, dh, &cancel_x, &action_x, &button_y);
             if (pressed & 1) {
-                if (mouse.x >= dx + 454 && mouse.x < dx + 472 && mouse.y >= dy + 4 && mouse.y < dy + 20) {
+                if (mouse.x >= dx + dw - 26 && mouse.x < dx + dw - 8
+                    && mouse.y >= dy + 4 && mouse.y < dy + 20) {
                     menu = 0;
                     changed = 1;
                 } else if (mouse.y >= button_y) {
                     /* Cancel occupies the left slot, the action (OK / Search /
                      * Run / Save) the right one: identical size and top edge, so
                      * the pair is symmetric and both ends are clickable. */
-                    if (mouse.x >= dx + 164 && mouse.x < dx + 236) {
+                    if (mouse.x >= cancel_x && mouse.x < cancel_x + 72) {
                         menu = 0; /* Cancel */
                         changed = 1;
-                    } else if (mouse.x >= dx + 244 && mouse.x < dx + 316) {
+                    } else if (mouse.x >= action_x && mouse.x < action_x + 72) {
                         if (menu == 3) {
                             search_count = 0;
                             search_directory("/bin", dialog_input, 0);
@@ -4702,6 +5073,16 @@ int main(int argc, char** argv) {
                                 raise_window(target);
                                 int content_y = window_content_y();
                                 int status_y = w->height - STATUS_HEIGHT;
+                                if (w->kind == 10 && ly >= content_y + CODE_TOOLBAR_Y
+                                    && ly < content_y + CODE_TOOLBAR_Y + 20) {
+                                    if (lx >= CODE_BUILD_X && lx < CODE_BUILD_X + CODE_BUILD_W) {
+                                        code_build_action(w, 0);
+                                    } else if (lx >= CODE_RUN_X && lx < CODE_RUN_X + CODE_RUN_W) {
+                                        code_build_action(w, 1);
+                                    }
+                                    changed = 1;
+                                    goto content_done;
+                                }
                                 if (mouse.wheel) {
                                     if (w->kind == 0) {
                                         w->top += mouse.wheel > 0 ? -1 : 1;
@@ -4864,6 +5245,7 @@ int main(int argc, char** argv) {
                             menu = 0;
                             changed = 1;
                         }
+                    content_done:;
                     }
                 }
             }
@@ -4919,7 +5301,7 @@ int main(int argc, char** argv) {
             }
             int typing = focused_window && focused_window->used
                 && (focused_window->kind == 2 || focused_window->kind == 4 || focused_window->kind == 6
-                    || focused_window->kind == 8 || focused_window->kind == 9);
+                    || focused_window->kind == 8 || focused_window->kind == 9 || focused_window->kind == 10);
             if (key == 27) {
                 menu = 0;
                 global_menu_column = -1;
@@ -5145,8 +5527,14 @@ int main(int argc, char** argv) {
                     focused_window->input_length = 0;
                     changed = 1;
                 }
-            } else if (focused_window && focused_window->used && focused_window->kind == 4) {
-                if (key == 19 || key == 1) { /* Ctrl+S / Ctrl+A: save and save as */
+            } else if (focused_window && focused_window->used
+                       && (focused_window->kind == 4 || focused_window->kind == 10)) {
+                if (focused_window->kind == 10 && (key == 2 || key == 18)) {
+                    /* ^B build, ^R run — same actions as the toolbar. */
+                    code_build_action(focused_window, key == 18);
+                    key = 0;
+                    changed = 1;
+                } else if (key == 19 || key == 1) { /* Ctrl+S / Ctrl+A: save and save as */
                     if (key == 1 || !focused_window->file_path[0]) {
                         open_save_dialog(focused_window);
                     } else {
@@ -5347,7 +5735,20 @@ int main(int argc, char** argv) {
             gui_mouse = mouse;
             cursor_erase();
             gfx_dirty frame = { 0, 0, 0, 0, 0 };
-            if (external_only) {
+            int animation_only = animating && !external_only && !live_window && !key && !menu
+                && !context_open && !dragging && !resizing && !keyboard_resize;
+            if (animation_only) {
+                /* Animation and dock easing touch only window rectangles and
+                 * the taskbar strip: no need to copy the whole framebuffer. */
+                for (int i = 0; i < MAX_WINDOWS; ++i) {
+                    gui_window* aw = &windows[i];
+                    if (aw->used && (aw->anim_open || aw->anim_close)) {
+                        gfx_dirty_add(&frame, aw->x - 4, aw->y - 4, aw->width + 8, aw->height + 8);
+                    }
+                }
+                gfx_dirty_add(
+                    &frame, 0, screen_height - TASKBAR_HEIGHT - 8, screen_width, TASKBAR_HEIGHT + 8);
+            } else if (external_only) {
                 kos_gui_window_info external[8];
                 int count = gfx_window_list(external, 8);
                 for (int i = 0; i < count; ++i) {
@@ -5366,7 +5767,7 @@ int main(int argc, char** argv) {
                 key && !menu && !context_open && focused_window && focused_window->used && !gui_keyboard_move
                 && zorder[MAX_WINDOWS - 1] == (int)(focused_window - windows)
                 && (focused_window->kind == 2 || focused_window->kind == 4 || focused_window->kind == 6
-                    || focused_window->kind == 8 || focused_window->kind == 9)) {
+                    || focused_window->kind == 8 || focused_window->kind == 9 || focused_window->kind == 10)) {
                 dirty_window(&frame, focused_window);
                 gfx_dirty_add(&frame, 0, screen_height - TASKBAR_HEIGHT, screen_width, TASKBAR_HEIGHT);
             } else if (
@@ -5374,7 +5775,7 @@ int main(int argc, char** argv) {
                 && !keyboard_resize && !gui_keyboard_move && !menu && !context_open
                 && zorder[MAX_WINDOWS - 1] == (int)(focused_window - windows)
                 && (focused_window->kind == 2 || focused_window->kind == 4 || focused_window->kind == 6
-                    || focused_window->kind == 8 || focused_window->kind == 9)) {
+                    || focused_window->kind == 8 || focused_window->kind == 9 || focused_window->kind == 10)) {
                 /* Mouse-driven content changes (scroll, list moves) repaint the
                  * focused document window instead of the whole frame. */
                 dirty_window(&frame, focused_window);
@@ -5408,6 +5809,12 @@ int main(int argc, char** argv) {
                 gfx_dirty_add(
                     &frame, 0, screen_height - TASKBAR_HEIGHT - 8, screen_width, TASKBAR_HEIGHT + 8);
             }
+            if (gui_deferred_dirty.valid) {
+                gfx_dirty_add(&frame, gui_deferred_dirty.left, gui_deferred_dirty.top,
+                              gui_deferred_dirty.right - gui_deferred_dirty.left,
+                              gui_deferred_dirty.bottom - gui_deferred_dirty.top);
+                gui_deferred_dirty.valid = 0;
+            }
             gui_keyboard_move = 0;
             for (int i = 0; i < MAX_WINDOWS; ++i) {
                 if (windows[i].used && !windows[i].minimized
@@ -5417,6 +5824,7 @@ int main(int argc, char** argv) {
                 }
             }
             compose(&frame);
+            gui_defer_present = 0;
             cursor_move(gui_mouse.x, gui_mouse.y, 0);
         }
         paint_window = 0;

@@ -59,7 +59,7 @@ static u32 parse_u32(const char* text) {
 static void load_accounts(void) {
     account_count = 0;
     char data[1024];
-    int n = syscall(2, (u32) "/etc/PASSWD", 0, (u32)data, sizeof(data) - 1);
+    int n = syscall(2, (u32) "/etc/passwd", 0, (u32)data, sizeof(data) - 1);
     if (n <= 0) {
         return;
     }

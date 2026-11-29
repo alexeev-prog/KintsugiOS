@@ -3,6 +3,7 @@
 #include "../../user/desktopabi.h"
 #include "../kklibc/stdio.h"
 #include "../kklibc/stdlib.h"
+#include "../mm/heap.h"
 #include "../mm/memory.h"
 #include "font.h"
 #include "lowlevel_io.h"
@@ -19,6 +20,118 @@ static u32 active_theme;
 static u32 saved_theme_colors[16];
 static int game_palette;
 static int mouse_visible;
+/* Optional LFB back buffer. All drawing primitives go through fb_target();
+ * framebuffer_present() publishes the accumulated damage to the linear
+ * framebuffer in one pass. When no back buffer is installed drawing is
+ * direct-to-LFB, exactly as before — so this path stays the safe default. */
+static u32* fb_shadow;
+static u32 fb_shadow_pixels;
+static u32 fb_dirty_left, fb_dirty_top, fb_dirty_right, fb_dirty_bottom;
+static int fb_dirty_valid;
+
+static volatile u32* fb_lfb(void) {
+    return (volatile u32*)FB_WINDOW;
+}
+
+static volatile u32* fb_target(void) {
+    return fb_shadow ? (volatile u32*)fb_shadow : fb_lfb();
+}
+
+/* Track the bounding box of everything drawn into the shadow so present()
+ * copies only the changed rows instead of the whole frame. */
+static void fb_mark_dirty(u32 x, u32 y, u32 width, u32 height) {
+    if (!fb_shadow || !width || !height || x >= info.width || y >= info.height) {
+        return;
+    }
+    if (width > info.width - x) {
+        width = info.width - x;
+    }
+    if (height > info.height - y) {
+        height = info.height - y;
+    }
+    if (!fb_dirty_valid) {
+        fb_dirty_left = x;
+        fb_dirty_top = y;
+        fb_dirty_right = x + width;
+        fb_dirty_bottom = y + height;
+        fb_dirty_valid = 1;
+        return;
+    }
+    if (x < fb_dirty_left) {
+        fb_dirty_left = x;
+    }
+    if (y < fb_dirty_top) {
+        fb_dirty_top = y;
+    }
+    if (x + width > fb_dirty_right) {
+        fb_dirty_right = x + width;
+    }
+    if (y + height > fb_dirty_bottom) {
+        fb_dirty_bottom = y + height;
+    }
+}
+
+int framebuffer_enable_backbuffer(void) {
+    if (!info.available) {
+        return -1;
+    }
+    u32 pixels = info.width * info.height;
+    if (!pixels || pixels > 0x400000u) {
+        return -1; /* 4096x4096 sanity bound */
+    }
+    u32 bytes = pixels * sizeof(u32);
+    if (fb_shadow) {
+        if (fb_shadow_pixels == pixels) {
+            fb_mark_dirty(0, 0, info.width, info.height);
+            return 0;
+        }
+        kfree(fb_shadow);
+        fb_shadow = NULL;
+    }
+    u32* shadow = (u32*)kmalloc(bytes);
+    if (!shadow) {
+        return -1;
+    }
+    /* Seed from the LFB so the first present cannot blank the screen. */
+    u32 count = pixels, *dst = shadow, *src = (u32*)FB_WINDOW;
+    __asm__ volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(count) : : "memory");
+    fb_shadow = shadow;
+    fb_shadow_pixels = pixels;
+    fb_mark_dirty(0, 0, info.width, info.height);
+    return 0;
+}
+
+void framebuffer_disable_backbuffer(void) {
+    if (!fb_shadow) {
+        return;
+    }
+    framebuffer_present();
+    kfree(fb_shadow);
+    fb_shadow = NULL;
+    fb_shadow_pixels = 0;
+    fb_dirty_valid = 0;
+}
+
+void framebuffer_present(void) {
+    if (!fb_shadow || !fb_dirty_valid) {
+        return;
+    }
+    u32 left = fb_dirty_left, top = fb_dirty_top;
+    u32 width = fb_dirty_right - fb_dirty_left, height = fb_dirty_bottom - fb_dirty_top;
+    fb_dirty_valid = 0;
+    if (!width || !height) {
+        return;
+    }
+    volatile u32* lfb = fb_lfb();
+    const u32* shadow = fb_shadow;
+    u32 stride = info.width;
+    for (u32 row = top; row < top + height; ++row) {
+        u32* dst = (u32*)(lfb + row * stride + left);
+        const u32* src = shadow + row * stride + left;
+        u32 count = width;
+        __asm__ volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(count) : : "memory");
+    }
+}
 
 void framebuffer_game_palette(int enabled) {
     if (enabled == game_palette) {
@@ -109,6 +222,27 @@ static void dispi(u16 index, u16 value) {
     port_word_out(0x1cf, value);
 }
 
+/* A mode change redefines the frame geometry, so the retained shadow must be
+ * reallocated to match. Direct-to-LFB mode is unaffected (fb_shadow == NULL). */
+static void fb_shadow_resize(void) {
+    if (!fb_shadow) {
+        return;
+    }
+    u32 pixels = info.width * info.height;
+    u32* shadow = pixels && pixels <= 0x400000u ? (u32*)kmalloc(pixels * sizeof(u32)) : NULL;
+    if (shadow) {
+        u32 count = pixels, *dst = shadow, *src = (u32*)FB_WINDOW;
+        __asm__ volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(count) : : "memory");
+    }
+    kfree(fb_shadow);
+    fb_shadow = shadow;
+    fb_shadow_pixels = shadow ? pixels : 0;
+    fb_dirty_valid = 0;
+    if (shadow) {
+        fb_mark_dirty(0, 0, info.width, info.height);
+    }
+}
+
 int framebuffer_mode(u32 mode) {
     if (!info.available || mode >= KOS_VIDEO_MODES) {
         return -1;
@@ -120,6 +254,7 @@ int framebuffer_mode(u32 mode) {
     info.height = kos_video_modes[mode].height;
     info.pitch = info.width * 4;
     mode_index = mode;
+    fb_shadow_resize();
     u32 usable_width = info.width > 64 ? info.width - 64 : info.width;
     u32 usable_height = info.height > 118 ? info.height - 118 : info.height;
     u32 base_width = usable_width / 80, base_height = usable_height / 25;
@@ -225,7 +360,8 @@ const framebuffer_info_t* framebuffer_get_info(void) {
 
 void framebuffer_pixel(u32 x, u32 y, u32 rgb) {
     if (info.available && x < info.width && y < info.height) {
-        ((volatile u32*)FB_WINDOW)[y * info.width + x] = rgb;
+        fb_target()[y * info.width + x] = rgb;
+        fb_mark_dirty(x, y, 1, 1);
     }
 }
 
@@ -239,7 +375,8 @@ void framebuffer_rect(u32 x, u32 y, u32 width, u32 height, u32 rgb) {
     if (height > info.height - y) {
         height = info.height - y;
     }
-    volatile u32* target = (volatile u32*)FB_WINDOW;
+    fb_mark_dirty(x, y, width, height);
+    volatile u32* target = fb_target();
     for (u32 row = y; row < y + height; ++row) {
         u32* line = (u32*)(target + row * info.width + x);
         u32 count = width, color = rgb;
@@ -267,7 +404,8 @@ void framebuffer_blit(u32 x, u32 y, u32 width, u32 height, u32 stride, const u32
     if (!stride || stride < width) {
         stride = width;
     }
-    volatile u32* target = (volatile u32*)FB_WINDOW;
+    fb_mark_dirty(x, y, width, height);
+    volatile u32* target = fb_target();
     for (u32 row = 0; row < height; ++row) {
         u32* destination = (u32*)(target + (y + row) * info.width + x);
         const u32* source = pixels + row * stride;
@@ -290,7 +428,8 @@ void framebuffer_cell(u32 x, u32 y, u8 glyph, u8 attr, int cursor) {
         if (font_index == 2) {
             bits |= (bits >> 1); /* bold terminal */
         }
-        volatile u32* pixels = (volatile u32*)FB_WINDOW + (origin_y + y * cell_height + row) * info.width
+        fb_mark_dirty(origin_x + x * cell_width, origin_y + y * cell_height + row, cell_width, 1);
+        volatile u32* pixels = fb_target() + (origin_y + y * cell_height + row) * info.width
             + origin_x + x * cell_width;
         for (u32 col = 0; col < cell_width; ++col) {
             pixels[col] = cursor && row >= cell_height - 2      ? theme_colors[14]
@@ -460,7 +599,7 @@ void framebuffer_mouse_show(void) {
             if (px < 0 || py < 0 || (u32)px >= info.width || (u32)py >= info.height) {
                 continue;
             }
-            mouse_saved[row * CURSOR_W + col] = ((volatile u32*)FB_WINDOW)[(u32)py * info.width + (u32)px];
+            mouse_saved[row * CURSOR_W + col] = (fb_target())[(u32)py * info.width + (u32)px];
             framebuffer_pixel((u32)px, (u32)py, kind == 1 ? theme_colors[0] : theme_colors[15]);
         }
     }
