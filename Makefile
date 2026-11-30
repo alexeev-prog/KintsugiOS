@@ -13,18 +13,9 @@ VNC ?= :0
 # TCG performance: expose a modern i386 feature set to the guest so QEMU's
 # translator can use more host instructions per guest instruction.
 QEMU_CPU ?= max
-# TCG tuning: a 512 MB translation cache stops QEMU from re-translating the
-# hot GUI loops, which is where most of the perceived lag comes from. KVM is
-# opt-in only (make ... ACCEL=kvm): it produced user faults on some hosts.
-ACCEL ?= tcg
-ifeq ($(ACCEL),kvm)
-QEMU_ACCEL ?= -accel kvm
-else
-QEMU_ACCEL ?= -accel tcg,tb-size=512
-endif
-QEMU_FLAGS ?= -cpu $(QEMU_CPU) -smp 1 -no-reboot $(QEMU_ACCEL)
+QEMU_FLAGS ?= -cpu $(QEMU_CPU) -smp 1 -no-reboot
 AUDIO_FLAGS ?= -audiodev driver=sdl,id=kos-audio -device adlib,audiodev=kos-audio -machine pcspk-audiodev=kos-audio
-MEMORY ?= 256
+MEMORY ?= 128
 VGA ?= std
 BIN_DIR := bin
 DISKIMG_DIR := diskimgs
@@ -40,7 +31,7 @@ KFS2DISK := $(DISKIMG_DIR)/$(KFS2_HDD_NAME)
 KFS3DISK := $(DISKIMG_DIR)/$(KFS3_HDD_NAME)
 ISO := $(DISKIMG_DIR)/$(ISO_NAME)
 FAT12_TEST_FILES := $(wildcard test_files/*)
-CFLAGS := -Os -g -m32 -std=gnu11 -ffreestanding -nostdinc -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -mno-sse -mno-mmx -msoft-float -mpreferred-stack-boundary=2 -Wall -Wextra -MMD -MP
+CFLAGS := -Os -g -m32 -std=gnu11 -ffreestanding -nostdinc -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -mno-sse -mno-mmx -msoft-float -mpreferred-stack-boundary=2 -fno-tree-loop-distribute-patterns -Wall -Wextra -MMD -MP
 LDFLAGS := -m elf_i386 -T src/bootloader/kernel.ld
 C_SOURCES := $(sort $(shell find src/kernel -name '*.c'))
 OBJS := $(BIN_DIR)/bootloader/kernel_entry.o $(BIN_DIR)/kernel/cpu/interrupt.o $(BIN_DIR)/kernel/user/entry.o $(C_SOURCES:src/%.c=$(BIN_DIR)/%.o)
