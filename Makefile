@@ -24,13 +24,16 @@ HDDIMG_NAME := kintsugi_hdd_i386.img
 FAT12_HDD_NAME := kintsugi_fat12_hdd.img
 KFS2_HDD_NAME := kintsugi_kfs2_hdd.img
 KFS3_HDD_NAME := kintsugi_ext2_hdd.img
+INSTALL_TARGET_NAME := install_target.img
 ISO_NAME := KintsugiOS.iso
 FLOPPY := $(DISKIMG_DIR)/$(DISKIMG_NAME)
 FATDISK := $(DISKIMG_DIR)/$(FAT12_HDD_NAME)
 KFS2DISK := $(DISKIMG_DIR)/$(KFS2_HDD_NAME)
 KFS3DISK := $(DISKIMG_DIR)/$(KFS3_HDD_NAME)
+INSTALLDISK := $(DISKIMG_DIR)/$(INSTALL_TARGET_NAME)
 ISO := $(DISKIMG_DIR)/$(ISO_NAME)
 FAT12_TEST_FILES := $(wildcard test_files/*)
+KGS_IMAGES := $(wildcard system/images/kgs/*)
 CFLAGS := -Os -g -m32 -std=gnu11 -ffreestanding -nostdinc -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -mno-sse -mno-mmx -msoft-float -mpreferred-stack-boundary=2 -fno-tree-loop-distribute-patterns -Wall -Wextra -MMD -MP
 LDFLAGS := -m elf_i386 -T src/bootloader/kernel.ld
 C_SOURCES := $(sort $(shell find src/kernel -name '*.c'))
@@ -42,6 +45,10 @@ USER_PROGRAMS := ECHO CAT LS PWD FAULT CHECK INPUT SPIN KLOG FDCHECK KCALC VOLUM
 USER_ELFS := $(addprefix $(BIN_DIR)/user/,$(addsuffix .ELF,$(USER_PROGRAMS)))
 USER_ELFS += $(BIN_DIR)/user/INIT.ELF
 USER_ELFS += $(BIN_DIR)/user/SHELL.ELF
+USER_ELFS += $(BIN_DIR)/user/KINSTALL.ELF
+$(BIN_DIR)/user/KINSTALL.ELF: src/user/kinstall.c src/user/desktopabi.h src/user/ioabi.h src/user/ktuilib.h src/user/user.ld $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
+	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KINSTALL.o
+	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/KINSTALL.o -o $@
 $(BIN_DIR)/user/SHELL.ELF: src/user/shell.c src/user/shellabi.h src/user/runtime.h src/user/user.ld $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
 	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/SHELL.o
 	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/SHELL.o -o $@
@@ -52,7 +59,8 @@ TUI_PROGRAMS := KUNED KCED VIK KBSM KMEMMAN KC KPROCM KDISKMAN KTUI KTTE PAGER J
 TUI_PROGRAMS += KTERM KMAN DIR
 TUI_PROGRAMS += KSET KPAINT KIWI KINFO KFETCH KGUI GDEMO KRRAWL
 TUI_PROGRAMS += KMUSA KLISTEN SOUNDCTL KTMUX KSERVICES KSERSYS KSDAEMON KCSV KMINES K2048 KLIFE
-UTIL_PROGRAMS := TREE FIND GREP TAIL WC SORT KFSCK PROC DF
+TUI_PROGRAMS += KTEST KDBG KLOGVIEW KKEY
+UTIL_PROGRAMS := TREE FIND GREP TAIL WC SORT KFSCK PROC DF PSTREE SYSREPORT UPTIME FREE
 USER_ELFS += $(addprefix $(BIN_DIR)/user/,$(addsuffix .ELF,$(UTIL_PROGRAMS)))
 USER_ELFS += $(addprefix $(BIN_DIR)/user/,$(addsuffix .ELF,$(TUI_PROGRAMS)))
 $(BIN_DIR)/user/ktuilib.o: src/user/ktuilib.c src/user/ktuilib.h src/user/tuiabi.h src/user/runtime.h
@@ -84,6 +92,10 @@ $(eval $(call TUI_RULE,KPAINT,kpaint))
 $(eval $(call TUI_RULE,KIWI,kiwi))
 $(eval $(call TUI_RULE,KINFO,kinfo))
 $(eval $(call TUI_RULE,KFETCH,kfetch))
+$(eval $(call TUI_RULE,KTEST,ktest))
+$(eval $(call TUI_RULE,KDBG,kdbg))
+$(eval $(call TUI_RULE,KLOGVIEW,klogview))
+$(eval $(call TUI_RULE,KKEY,kkey))
 $(BIN_DIR)/user/kms.o: src/user/kms.c src/user/kms.h src/user/runtime.h src/user/desktopabi.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -125,12 +137,26 @@ USER_ELFS += $(BIN_DIR)/user/KASM.ELF
 $(BIN_DIR)/user/gfx.o: src/user/gfx.c src/user/gfx.h src/user/desktopabi.h src/kernel/drivers/font.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+$(BIN_DIR)/user/KAKE.ELF: src/user/kake.c src/user/runtime.h src/user/user.ld $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
+	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KAKE.o
+	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/KAKE.o -o $@
+USER_ELFS += $(BIN_DIR)/user/KAKE.ELF
+
+$(BIN_DIR)/user/KGS.ELF: src/user/kgsdemo.c src/user/kgs.c src/user/kgs.h src/user/gfx.h src/user/user.ld $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/kgs.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
+	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KGSDEMO.o
+	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/kgs.o $(BIN_DIR)/user/KGSDEMO.o -o $@
+USER_ELFS += $(BIN_DIR)/user/KGS.ELF
 $(BIN_DIR)/user/GDEMO.ELF: src/user/gdemo.c src/user/gfx.h src/user/tuiabi.h src/user/user.ld $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
 	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/GDEMO.o
 	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/GDEMO.o -o $@
 $(BIN_DIR)/user/KGUI.ELF: src/user/kgui.c src/user/gfx.h src/user/tuiabi.h src/user/user.ld $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
 	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KGUI.o
 	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/KGUI.o -o $@
+# Doom readiness checker and the reference gfx video path for the port.
+$(BIN_DIR)/user/KDOOM.ELF: src/user/kdoom.c src/user/gfx.h src/user/ktuilib.h src/user/sysabi.h src/user/user.ld $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
+	$(CC) $(CFLAGS) -c $< -o $(BIN_DIR)/user/KDOOM.o
+	$(LD) -m elf_i386 -T src/user/user.ld $(BIN_DIR)/user/start.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/gfx.o $(BIN_DIR)/user/KDOOM.o -o $@
+USER_ELFS += $(BIN_DIR)/user/KDOOM.ELF
 $(BIN_DIR)/user/ktuilib.o: src/user/tuidoc.c
 define DIAG_RULE
 $(BIN_DIR)/user/$(1).ELF: src/user/diagnostics.c src/user/sysabi.h $(BIN_DIR)/user/ktuilib.o $(BIN_DIR)/user/runtime.o $(BIN_DIR)/user/start.o
@@ -154,6 +180,10 @@ $(eval $(call UTIL_RULE,SORT,6))
 $(eval $(call UTIL_RULE,KFSCK,8))
 $(eval $(call UTIL_RULE,PROC,9))
 $(eval $(call UTIL_RULE,DF,10))
+$(eval $(call UTIL_RULE,PSTREE,11))
+$(eval $(call UTIL_RULE,SYSREPORT,12))
+$(eval $(call UTIL_RULE,UPTIME,13))
+$(eval $(call UTIL_RULE,FREE,14))
 $(BIN_DIR)/user/start.o: src/user/start.asm
 	@mkdir -p $(dir $@)
 	$(ASM) -f elf32 $< -o $@
@@ -225,7 +255,8 @@ users: $(USER_ELFS)
 list-user-programs:
 	@printf '%s\n' $(USER_ELFS)
 .PHONY: list-user-programs
-system-install: $(FATDISK) $(USER_ELFS) $(BIN_DIR)/kernel.bin
+system-install: $(FATDISK) $(USER_ELFS) $(BIN_DIR)/kernel.bin $(KGS_IMAGES) tools/install_system.py
+	$(PYTHON) tools/prepare_system_disk.py $(FATDISK)
 	$(PYTHON) tools/install_system.py $(FATDISK)
 .PHONY: users system-install
 
@@ -285,14 +316,14 @@ $(FLOPPY): $(BIN_DIR)/kintsugios.bin
 # Persistent disks: never depend on kernel or fixture timestamps
 $(DISKIMG_DIR)/$(HDDIMG_NAME):
 	@mkdir -p $(dir $@)
-	truncate -s 16M $@
+	truncate -s 32M $@
 
 # Persistent user data: source/test changes never implicitly format this disk.
 $(FATDISK):
 	@mkdir -p $(dir $@)
 	@command -v mkfs.fat >/dev/null || { echo 'Install dosfstools'; exit 1; }
 	@command -v mcopy >/dev/null || { echo 'Install mtools'; exit 1; }
-	truncate -s 8M $@.tmp
+	truncate -s 32M $@.tmp
 	mkfs.fat -F 12 -n KINTSUGIOS $@.tmp
 	@set -e; for file in $(FAT12_TEST_FILES); do mcopy -o -i $@.tmp "$$file" ::/; done
 	mv $@.tmp $@
@@ -316,35 +347,47 @@ iso: $(ISO)
 testfiles: $(FAT12_TEST_FILES)
 
 # Every normal launch has a filesystem disk; run_bin uses a full-size floppy.
+# The second IDE disk is the disposable install target: `sugo kinstall` inside
+# the guest clones the running system onto it, so installation can be tested
+# without touching the live KFS2/KFS3/ext2 image.
 FLOPPY_DRIVE = -drive file=$(FLOPPY),format=raw,if=floppy,index=0
 FAT_DRIVE = -drive file=$(FATDISK),format=raw,if=ide,index=0
-RUN = $(QEMU) -m $(MEMORY) -vga $(VGA) -name KintsugiOS $(AUDIO_FLAGS) $(QEMU_FLAGS)
+INSTALL_DRIVE = -drive file=$(INSTALLDISK),format=raw,if=ide,index=1
+RUN = $(QEMU) -m $(MEMORY) -vga $(VGA) -name KintsugiOS $(AUDIO_FLAGS) $(QEMU_FLAGS) $(INSTALL_DRIVE)
 run: run_kfs2
-run_bin run_fda run_hdd run_fat12: $(FLOPPY) $(FATDISK) system-install
+run_bin run_fda run_hdd run_fat12: $(FLOPPY) $(FATDISK) $(INSTALLDISK) system-install
 	$(RUN) $(FLOPPY_DRIVE) $(FAT_DRIVE) -boot order=a
-$(KFS2DISK): $(USER_ELFS) $(BIN_DIR)/kernel.bin
+$(INSTALLDISK):
+	@mkdir -p $(dir $@)
+	truncate -s 32M $@
+install-target: $(INSTALLDISK)
+install-target-reset:
+	@test "$(CONFIRM)" = YES || { echo 'Deletes the install target: make install-target-reset CONFIRM=YES'; exit 1; }
+	rm -f $(INSTALLDISK)
+	$(MAKE) $(INSTALLDISK)
+$(KFS2DISK): $(USER_ELFS) $(BIN_DIR)/kernel.bin $(KGS_IMAGES) tools/mkfs_kfs2.py tools/install_kfs2.py
 	@mkdir -p $(dir $@)
 	$(PYTHON) tools/install_kfs2.py $@
-$(KFS3DISK): $(USER_ELFS) $(BIN_DIR)/kernel.bin tools/mkfs_ext2.py
+$(KFS3DISK): $(USER_ELFS) $(BIN_DIR)/kernel.bin $(BIN_DIR)/bootsector.bin $(KGS_IMAGES) tools/mkfs_ext2.py
 	@mkdir -p $(dir $@)
 	$(PYTHON) tools/mkfs_ext2.py $@
 kfs2: $(KFS2DISK)
 kfs3 ext2: $(KFS3DISK)
-run_kfs2: $(FLOPPY) $(KFS2DISK)
+run_kfs2: $(FLOPPY) $(KFS2DISK) $(INSTALLDISK)
 	$(RUN) $(FLOPPY_DRIVE) -drive file=$(KFS2DISK),format=raw,if=ide,index=0 -boot order=a
-run_kfs3: $(FLOPPY) $(KFS3DISK)
+run_kfs3: $(FLOPPY) $(KFS3DISK) $(INSTALLDISK)
 	$(RUN) $(FLOPPY_DRIVE) -drive file=$(KFS3DISK),format=raw,if=ide,index=0 -boot order=a
-run_gui: $(FLOPPY) $(KFS3DISK)
-	$(QEMU) -m $(MEMORY) -vga $(VGA) -name KintsugiOS-GUI $(AUDIO_FLAGS) -vnc $(VNC) $(FLOPPY_DRIVE) -drive file=$(KFS3DISK),format=raw,if=ide,index=0 -boot order=a $(QEMU_FLAGS)
+run_gui: $(FLOPPY) $(KFS3DISK) $(INSTALLDISK)
+	$(QEMU) -m $(MEMORY) -vga $(VGA) -name KintsugiOS-GUI $(AUDIO_FLAGS) -vnc $(VNC) $(FLOPPY_DRIVE) -drive file=$(KFS3DISK),format=raw,if=ide,index=0 $(INSTALL_DRIVE) -boot order=a $(QEMU_FLAGS)
 # GUI without optional audio emulation: lowest TCG overhead, smoothest desktop.
-run_fast: $(FLOPPY) $(KFS3DISK)
-	$(QEMU) -m $(MEMORY) -vga $(VGA) -name KintsugiOS-Fast -display none -vnc $(VNC) $(FLOPPY_DRIVE) -drive file=$(KFS3DISK),format=raw,if=ide,index=0 -boot order=a $(QEMU_FLAGS)
+run_fast: $(FLOPPY) $(KFS3DISK) $(INSTALLDISK)
+	$(QEMU) -m $(MEMORY) -vga $(VGA) -name KintsugiOS-Fast -display none -vnc $(VNC) $(FLOPPY_DRIVE) -drive file=$(KFS3DISK),format=raw,if=ide,index=0 $(INSTALL_DRIVE) -boot order=a $(QEMU_FLAGS)
 .PHONY: run_fast
-run_iso: $(ISO) $(FATDISK) system-install
+run_iso: $(ISO) $(FATDISK) $(INSTALLDISK) system-install
 	$(RUN) -cdrom $(ISO) $(FAT_DRIVE) -boot order=d
-debug_fda debug_hdd debug_fat12: $(FLOPPY) $(FATDISK)
+debug_fda debug_hdd debug_fat12: $(FLOPPY) $(FATDISK) $(INSTALLDISK)
 	$(RUN) $(FLOPPY_DRIVE) $(FAT_DRIVE) -boot order=a -s -S
-debug_iso: $(ISO) $(FATDISK)
+debug_iso: $(ISO) $(FATDISK) $(INSTALLDISK)
 	$(RUN) -cdrom $(ISO) $(FAT_DRIVE) -boot order=d -s -S
 
 # Do not delete user-created files or writable filesystem images on clean.
@@ -359,7 +402,9 @@ quick re:
 help info:
 	@echo 'Build: make [all|diskimg|iso]'
 	@echo 'Disk: make disk-create (only if missing); make disk-reset CONFIRM=YES (ERASES data)'
-	@echo 'Run: make run / run_kfs2 (KFS2), make run_kfs3 (ext2), make run_gui (VNC), make run_fast''
+	@echo 'Run: make run / run_kfs2 (KFS2), make run_kfs3 (ext2), make run_gui (VNC), make run_fast'
+	@echo 'Install test: every run attaches $(INSTALLDISK) as IDE slave; use sugo kinstall'
+	@echo 'Install target: make install-target; make install-target-reset CONFIRM=YES (ERASES target)'
 	@echo 'Test: make test (temporary disks only); clean preserves persistent disks'
 	@echo 'Debug: make debug_fat12; gdb bin/kernel.elf -ex "target remote :1234"'
 	@echo 'Headless: make run QEMU_FLAGS="-display none -monitor stdio"'
@@ -385,5 +430,5 @@ test: $(FLOPPY) $(ISO) $(USER_ELFS) test-tui
 	$(PYTHON) tools/smoke_test.py --fault
 .PHONY: test kfs2 kfs3 run_kfs2 run_kfs3 run_gui
 .PHONY: test-tui
-.PHONY: help disk-create disk-reset
+.PHONY: help disk-create disk-reset install-target install-target-reset
 .PHONY: all diskimg hddimg fat12hdd iso testfiles run run_bin run_fda run_hdd run_fat12 run_iso run_kfs3 debug_fda debug_hdd debug_fat12 debug_iso clean clean_all quick re info

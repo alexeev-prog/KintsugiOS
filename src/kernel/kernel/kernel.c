@@ -29,7 +29,7 @@
 void kmain(void) {
     int fs_ready = 0;
     framebuffer_init();
-    framebuffer_theme(5);
+    framebuffer_theme(0);
     log_init();
     log_write("[INFO] kernel entry\n");
     audio_init();

@@ -7,8 +7,8 @@
 #include "../kklibc/kklibc.h"
 #include "process.h"
 
-#define AUTH_PASSWD_PATH "/etc/PASSWD"
-#define AUTH_SHADOW_PATH "/etc/SHADOW"
+#define AUTH_PASSWD_PATH "/etc/passwd"
+#define AUTH_SHADOW_PATH "/etc/shadow"
 #define AUTH_FILE_MAX 2048
 
 static auth_user_t users[AUTH_MAX];

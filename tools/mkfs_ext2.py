@@ -40,7 +40,7 @@ def kfs3_hash(password: str, salt: str) -> str:
 def build_stage(stage: Path) -> None:
     for directory in ("bin", "boot", "etc", "etc/music", "etc/themes", "home",
                       "home/user", "tmp", "man", "usr", "var", "var/log", "dev",
-                      "proc", "root"):
+                      "proc", "root", "images"):
         (stage / directory).mkdir(parents=True, exist_ok=True)
     (stage / "home/user").chmod(0o700)
     (stage / "tmp").chmod(0o777)
@@ -53,6 +53,8 @@ def build_stage(stage: Path) -> None:
         if source.is_file():
             shutil.copy2(source, stage / "bin" / source.name.lower())
     (stage / "boot/kernel.bin").write_bytes((ROOT / "bin/kernel.bin").read_bytes())
+    # The in-OS installer reads these two files to make another disk bootable.
+    (stage / "boot/bootsector.bin").write_bytes((ROOT / "bin/bootsector.bin").read_bytes())
 
     salt = "a1b2c3d4"
     files = {
@@ -62,9 +64,81 @@ def build_stage(stage: Path) -> None:
         "etc/volume.cfg": "70\n",
         "etc/fsmeta": "",
         "etc/motd": "Welcome to KintsugiOS\n",
+        "etc/VIK.CFG": (
+            "# VIK editor configuration.\n"
+            "# theme: kintsugi, gruvbox, nord, solarized, paper, mono\n"
+            "theme = kintsugi\n"
+            "numbers = on\n"
+            "syntax = on\n"
+            "cursorline = on\n"
+            "tabstop = 4\n"
+            "# Per-token overrides, named colours or 0xNN attributes:\n"
+            "# color.comment = darkgray\n"
+            "# color.keyword = lightcyan\n"
+        ),
         "etc/profile": "# KintsugiOS shell profile\n# The shell exports PATH, HOME, USER and TERM itself.\n",
         "etc/services": (ROOT / "system/SERVICES").read_text(),
         "var/log/boot.log": "ext2 filesystem initialized\n",
+        "home/user/hello.c": (
+            "/* Sample C file: syntax highlighting demo. */\n"
+            "#include <stdio.h>\n"
+            "#define LIMIT 3\n"
+            "\n"
+            "static int square(int x) {\n"
+            "    return x * x; /* inline comment */\n"
+            "}\n"
+            "\n"
+            "int main(void) {\n"
+            "    const char* name = \"Kintsugi\";\n"
+            "    for (int i = 0; i < LIMIT; ++i) {\n"
+            "        printf(\"%s %d\\n\", name, square(i));\n"
+            "    }\n"
+            "    return 0;\n"
+            "}\n"
+        ),
+        "home/user/notes.md": (
+            "# KintsugiOS notes\n"
+            "\n"
+            "A **Markdown** file with *inline* styles.\n"
+            "\n"
+            "## Code\n"
+            "\n"
+            "`vik` highlights fences:\n"
+            "\n"
+            "```c\n"
+            "int main(void) { return 0; }\n"
+            "```\n"
+            "\n"
+            "- lists stay readable\n"
+            "- links: [docs](https://example.invalid)\n"
+            "\n"
+            "> quoted text looks like a comment.\n"
+        ),
+        "home/user/script.sh": (
+            "#!/bin/sh\n"
+            "# Build helper for the sample program.\n"
+            "NAME=\"kintsugi\"\n"
+            "for file in *.c; do\n"
+            "    echo \"compiling $file\"\n"
+            "done\n"
+            "if [ -n \"$NAME\" ]; then\n"
+            "    printf '%s\\n' \"done\"\n"
+            "fi\n"
+        ),
+        "home/user/boot.asm": (
+            "; Minimal KASM boot stub\n"
+            "section .text\n"
+            "global _start\n"
+            "\n"
+            "_start:\n"
+            "    mov eax, 1\n"
+            "    mov ebx, message\n"
+            "    int 0x80\n"
+            "    ret\n"
+            "\n"
+            "message:\n"
+            "    db \"hello\", 0\n"
+        ),
     }
     for path, content in files.items():
         (stage / path).write_text(content)
@@ -74,6 +148,9 @@ def build_stage(stage: Path) -> None:
     for theme in sorted((ROOT / "system/themes").glob("*")):
         if theme.is_file():
             shutil.copy2(theme, stage / "etc/themes" / theme.name)
+    for image in sorted((ROOT / "system/images/kgs").glob("*")):
+        if image.is_file():
+            shutil.copy2(image, stage / "images" / image.name)
     if (stage / "etc/themes/DARK.THM").exists():
         shutil.copy2(stage / "etc/themes/DARK.THM", stage / "etc/TUI.THM")
 

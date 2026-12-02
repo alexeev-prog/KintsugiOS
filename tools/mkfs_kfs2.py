@@ -9,7 +9,7 @@ SUPER = struct.Struct("<IIIIIIIII")          # magic, sectors, inode_sec, bitmap
 INODE = struct.Struct("<BBBBIIIIII96s")      # used, dir, flags, reserved, parent, size, first, sectors, ctime, mtime, name
 image = Path(sys.argv[1])
 files = [Path(x) for x in sys.argv[2:]]
-sectors = 32768
+sectors = 49152
 data = bytearray(sectors * SECTOR)
 now = int(time.time())
 struct.pack_into("<IIIII", data, 0, MAGIC, sectors, INODE_SECTORS, BITMAP_SECTORS, DATA_START)
@@ -28,7 +28,7 @@ def inode(i, used, directory, parent, size, first, count, name, flags=0):
 inode(0, 1, 1, 0, 0, 0, 0, "/")
 dirs = {"/": 0}
 next_inode = 1
-for name in ("bin", "boot", "etc", "home", "tmp", "man", "usr", "var", "dev", "proc", "root"):
+for name in ("bin", "boot", "etc", "home", "tmp", "man", "usr", "var", "dev", "proc", "root", "images"):
     inode(next_inode, 1, 1, 0, 0, 0, 0, name)
     dirs["/" + name] = next_inode
     next_inode += 1
@@ -88,6 +88,8 @@ metadata = (
 )
 for music in sorted(Path("system/music").glob("*.kms")):
     metadata += (("/etc/music/" + music.name, music.read_bytes()),)
+for art in sorted(Path("system/images/kgs").glob("*")):
+    metadata += (("/images/" + art.name, art.read_bytes()),)
 for path, content in metadata:
     parent = dirs[path.rsplit("/", 1)[0]]
     name = path.rsplit("/", 1)[-1]

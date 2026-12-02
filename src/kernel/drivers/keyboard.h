@@ -29,6 +29,8 @@ enum {
 void init_keyboard(void);
 int keyboard_read_event(void);
 int keyboard_russian(void);
+/* Bit mask: 1 shift, 2 control, 4 alt, 8 caps lock, 16 Russian layout. */
+int keyboard_modifiers(void);
 void keyboard_set_layout(int russian);
 
 #endif

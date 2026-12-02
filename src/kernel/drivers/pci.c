@@ -9,6 +9,12 @@
 
 static int device_count;
 
+static void pci_write(u32 bus, u32 slot, u32 function, u32 offset, u32 value) {
+    u32 address = PCI_ENABLE | (bus << 16) | (slot << 11) | (function << 8) | (offset & 0xfcu);
+    port_dword_out(PCI_CONFIG_ADDRESS, address);
+    port_dword_out(PCI_CONFIG_DATA, value);
+}
+
 static u32 pci_read(u32 bus, u32 slot, u32 function, u32 offset) {
     u32 address = PCI_ENABLE | (bus << 16) | (slot << 11) | (function << 8) | (offset & 0xfcu);
     port_dword_out(PCI_CONFIG_ADDRESS, address);
@@ -47,7 +53,13 @@ int pci_scan(kos_pci_device* out, int capacity) {
                 out[count] = probe;
             }
             ++count;
-            u32 header_type = pci_read(bus, slot, 0, 0x0c) & 0x7fu;
+            /* Bit 7 marks a multi-function device; masking it with 0x7f hid
+             * the IDE function of the PIIX south bridge, so bus-master DMA
+             * could never find its BAR. */
+            /* Header type is the byte at 0x0E; reading 0x0C returned the
+             * cache-line size, so every device looked single-function and the
+             * IDE function of the south bridge was never enumerated. */
+            u32 header_type = (pci_read(bus, slot, 0, 0x0c) >> 16) & 0xffu;
             if (header_type & 0x80u) {
                 for (u32 function = 1; function < 8; ++function) {
                     if (!pci_probe(bus, slot, function, &probe)) {
@@ -63,6 +75,21 @@ int pci_scan(kos_pci_device* out, int capacity) {
     }
     device_count = count;
     return count;
+}
+
+/* Bus-master DMA stays disabled until bit 2 of the PCI command register is
+ * set. Firmware sometimes leaves it clear, and the IDE controller then
+ * accepts PRDT/START writes but never moves a byte. */
+int pci_enable_bus_master(const kos_pci_device* device) {
+    if (!device) {
+        return -1;
+    }
+    u32 command = pci_read(device->bus, device->slot, device->function, 0x04);
+    u32 wanted = command | 0x5u; /* I/O space + bus master */
+    if (wanted != command) {
+        pci_write(device->bus, device->slot, device->function, 0x04, wanted);
+    }
+    return 0;
 }
 
 int pci_count(void) {

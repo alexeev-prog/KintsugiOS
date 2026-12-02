@@ -49,6 +49,23 @@
 #define KOS_SYS_PCI 95 /* ebx = out array, ecx = capacity; eax = count */
 /* ebx = fd, ecx = 0(get)/1(set)/2(isatty), edx = kos_termios* */
 #define KOS_SYS_TTYCTL 96
+/* System installer (root only): subcommand in ebx, arguments in ecx/edx. */
+#define KOS_SYS_INSTALL 97
+/* Keyboard manager: ebx = 0 get layout, 1 set layout (ecx), 2 get modifiers. */
+#define KOS_SYS_KEYBOARD 98
+#define KOS_SYS_GFX_WINDOW_FOCUS 99
+
+/* Installer copy granularity: the kernel copies this many 512-byte sectors
+ * per call so the user interface can show progress between chunks. */
+#define KOS_INSTALL_CHUNK_SECTORS 64u
+
+typedef struct {
+    unsigned present;
+    unsigned target_sectors;
+    unsigned source_start;
+    unsigned source_count;
+    unsigned partition_start;
+} kos_install_info;
 
 typedef struct {
     unsigned width, height;
@@ -102,7 +119,7 @@ typedef struct {
 #define KOS_GUI_EV_KEY 4
 #define KOS_GUI_EV_CLOSE 5
 #define KOS_VIDEO_MODES 7
-#define KOS_FRAMEBUFFER_THEMES 6
+#define KOS_FRAMEBUFFER_THEMES 13
 #define KOS_FRAMEBUFFER_SCALES 3
 #define KOS_FRAMEBUFFER_FONTS 3
 #define KOS_FRAMEBUFFER_FONT_SIZES 4

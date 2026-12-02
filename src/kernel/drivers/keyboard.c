@@ -20,6 +20,10 @@ int keyboard_russian(void) {
     return russian;
 }
 
+int keyboard_modifiers(void) {
+    return (shifts ? 1 : 0) | (control ? 2 : 0) | (alt ? 4 : 0) | (caps ? 8 : 0) | (russian ? 16 : 0);
+}
+
 void keyboard_set_layout(int value) {
     russian = !!value;
     terminal_get_state()->dirty = 1;
@@ -216,5 +220,29 @@ int keyboard_read_event(void) {
 }
 
 void init_keyboard(void) {
+    /* Controller-setup (0x20/0x60) happens in mouse_init(); doing it again
+     * here re-read the config byte — which still contains the ACK of the
+     * previous controller command — and wrote garbage back, disabling the
+     * device after it had already been initialized. Only the keyboard's own
+     * repeat rate is set here, through the controller so ACKs land in the
+     * proper queues. */
+    for (u32 i = 0; i < 100000; ++i) {
+        if (!(port_byte_in(0x64) & 2)) {
+            break;
+        }
+    }
+    port_byte_out(0x64, 0xd4); /* next 0x60 byte goes to the keyboard */
+    for (u32 i = 0; i < 100000; ++i) {
+        if (!(port_byte_in(0x64) & 2)) {
+            break;
+        }
+    }
+    port_byte_out(0x60, 0xf3); /* set typematic rate/delay */
+    for (u32 i = 0; i < 100000; ++i) {
+        if (!(port_byte_in(0x64) & 2)) {
+            break;
+        }
+    }
+    port_byte_out(0x60, 2); /* 30 chars/s, ~250 ms delay */
     register_interrupt_handler(IRQ1, keyboard_callback);
 }

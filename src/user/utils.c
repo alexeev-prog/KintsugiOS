@@ -1,3 +1,4 @@
+#include "authabi.h"
 #include "ktuilib.h"
 #include "sysabi.h"
 
@@ -72,6 +73,38 @@ static int walk(const char* path, const char* query, u32 depth) {
     return result < 0;
 }
 
+#if UTIL == 11
+static void print_process_line(const kos_process_info* process, int depth) {
+    for (int i = 0; i < depth; ++i) {
+        output("  ");
+    }
+    output(process->name);
+    output(" [");
+    output(kos_state_name(process->state));
+    output("] pid=");
+    number(process->pid);
+    output(" ppid=");
+    number(process->parent);
+    output(" ticks=");
+    number(process->ticks);
+    output(" heap=");
+    number(process->heap_bytes);
+    output("\n");
+}
+
+static void print_process_children(
+    kos_process_info* list, int count, unsigned char* seen, u32 parent, int depth) {
+    for (int i = 0; i < count; ++i) {
+        if (seen[i] || list[i].parent != parent) {
+            continue;
+        }
+        seen[i] = 1;
+        print_process_line(&list[i], depth);
+        print_process_children(list, count, seen, list[i].pid, depth + 1);
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
 #if UTIL == 1 || UTIL == 2
     const char* path = argc > 1 ? argv[1] : "/";
@@ -129,6 +162,130 @@ int main(int argc, char** argv) {
         output("\n");
     }
     return n < 0;
+#elif UTIL == 11
+    kos_process_info list[16];
+    int count = syscall(16, (u32)list, 16, 0, 0);
+    if (count < 0) {
+        output("pstree: process information unavailable\n");
+        return 1;
+    }
+    unsigned char visited[16] = { 0 };
+    output("pstree: ");
+    number((u32)count);
+    output(" processes\n");
+    print_process_children(list, count, visited, 0, 0);
+    /* Orphans whose parent already exited still deserve a root row. */
+    for (int i = 0; i < count; ++i) {
+        if (!visited[i]) {
+            visited[i] = 1;
+            print_process_line(&list[i], 0);
+            print_process_children(list, count, visited, list[i].pid, 1);
+        }
+    }
+    return 0;
+#elif UTIL == 12
+    kos_desktop_info desktop = { 0 };
+    ktui_stats memory = { 0 };
+    kos_disk_info disk = { 0 };
+    kos_process_info list[16];
+    kos_pci_device pci[8];
+    u32 fb[9] = { 0 };
+    char user[32] = "unknown";
+    char line[160];
+    syscall(KOS_SYS_DESKTOP, (u32)&desktop, 0, 0, 0);
+    syscall(9, (u32)&memory, 0, 0, 0);
+    syscall(19, (u32)&disk, 0, 0, 0);
+    syscall(KOS_SYS_FRAMEBUFFER_INFO, (u32)fb, 0, 0, 0);
+    syscall(KOS_SYS_GETUSER, (u32)user, sizeof(user), 0, 0);
+    int count = syscall(16, (u32)list, 16, 0, 0);
+    int pci_count = syscall(KOS_SYS_PCI, (u32)pci, 8, 0, 0);
+    u32 uid = syscall(KOS_SYS_GETUID, 0, 0, 0, 0);
+    u32 gid = syscall(KOS_SYS_GETGID, 0, 0, 0, 0);
+    u32 now = kos_rtc();
+    output("KintsugiOS system report\n");
+    snprintf(line, sizeof(line), "User: %s (uid=%u gid=%u)\n", user, uid, gid);
+    output(line);
+    snprintf(
+        line,
+        sizeof(line),
+        "Uptime: %u s, tasks: %d, RAM: %u KiB, free: %u KiB\n",
+        desktop.uptime,
+        count,
+        desktop.ram_kib,
+        desktop.free_kib);
+    output(line);
+    snprintf(
+        line,
+        sizeof(line),
+        "Framebuffer: %ux%u graphics=%u mode=%u theme=%u cell=%ux%u\n",
+        desktop.width,
+        desktop.height,
+        desktop.graphics,
+        fb[0],
+        fb[1],
+        fb[5],
+        fb[6]);
+    output(line);
+    snprintf(
+        line,
+        sizeof(line),
+        "Heap: used=%u free=%u committed=%u pages=%u\n",
+        memory.heap_used,
+        memory.heap_free,
+        memory.heap_committed,
+        memory.allocated_pages);
+    output(line);
+    snprintf(
+        line,
+        sizeof(line),
+        "Disk: %s %s sectors=%u blocks=%u free=%u\n",
+        disk.mounted ? "mounted" : "unmounted",
+        disk.fs[0] ? disk.fs : "?",
+        disk.disk_sectors,
+        disk.clusters,
+        disk.free_clusters);
+    output(line);
+    snprintf(line, sizeof(line), "PCI devices: %d\n", pci_count > 0 ? pci_count : 0);
+    output(line);
+    snprintf(line, sizeof(line), "Clock: %02u:%02u:%02u\n", (now >> 16) & 255, (now >> 8) & 255, now & 255);
+    output(line);
+    return 0;
+#elif UTIL == 13
+    kos_desktop_info info = { 0 };
+    if (syscall(KOS_SYS_DESKTOP, (u32)&info, 0, 0, 0)) {
+        output("uptime: system information unavailable\n");
+        return 1;
+    }
+    char line[128];
+    snprintf(
+        line,
+        sizeof(line),
+        "up %u s, %u task(s), RAM %u KiB, free %u KiB\n",
+        info.uptime,
+        info.processes,
+        info.ram_kib,
+        info.free_kib);
+    output(line);
+    return 0;
+#elif UTIL == 14
+    ktui_stats stats = { 0 };
+    if (syscall(9, (u32)&stats, 0, 0, 0)) {
+        output("free: memory information unavailable\n");
+        return 1;
+    }
+    char line[160];
+    snprintf(
+        line,
+        sizeof(line),
+        "RAM %u KiB, pages free %u allocated %u, heap used %u free %u committed %u\n",
+        stats.ram_kib,
+        stats.free_pages,
+        stats.allocated_pages,
+        stats.heap_used,
+        stats.heap_free,
+        stats.heap_committed);
+    output(line);
+    return 0;
 #else
     int index = UTIL == 3 ? 2 : 1;
     if (argc != index && argc != index + 1) {

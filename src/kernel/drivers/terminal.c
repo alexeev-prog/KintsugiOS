@@ -46,12 +46,56 @@ static int terminal_ansi(char c) {
             ansi_value = ansi_value * 10 + c - '0';
             return 1;
         }
+        if (c == ';') {
+            /* Multi-parameter SGR ("1;36m"): keep the last component instead
+             * of leaking the rest of the sequence into the screen. */
+            ansi_value = 0;
+            return 1;
+        }
         if (c == 'm') {
+            static const u8 colors[] = { 0x04, 0x02, 0x06, 0x01, 0x04, 0x05, 0x03, 0x0f };
             if (ansi_value == 0) {
                 terminal_reset_color();
             } else if (ansi_value >= 30 && ansi_value <= 37) {
-                static const u8 colors[] = { 0x04, 0x02, 0x06, 0x01, 0x04, 0x05, 0x03, 0x0f };
                 terminal_set_color(colors[ansi_value - 30]);
+            } else if (ansi_value >= 90 && ansi_value <= 97) {
+                terminal_set_color(colors[ansi_value - 90] | 0x08);
+            }
+            ansi_state = 0;
+            return 1;
+        }
+        if (c == 'J') {
+            /* ESC[2J: clear the screen; ESC[0J/ESC[J: erase below. */
+            if (ansi_value == 2) {
+                terminal_clear();
+            } else {
+                for (u32 x = term_state.cursor_x; x < TERMINAL_WIDTH; ++x) {
+                    term_state.buffer[term_state.cursor_y][x].character = ' ';
+                    term_state.buffer[term_state.cursor_y][x].attribute = term_state.current_attribute;
+                }
+            }
+            term_state.dirty = 1;
+            terminal_refresh();
+            ansi_state = 0;
+            return 1;
+        }
+        if (c == 'K') {
+            /* ESC[K: erase from the cursor to the end of the line. */
+            for (u32 x = term_state.cursor_x; x < TERMINAL_WIDTH; ++x) {
+                term_state.buffer[term_state.cursor_y][x].character = ' ';
+                term_state.buffer[term_state.cursor_y][x].attribute = term_state.current_attribute;
+            }
+            term_state.dirty = 1;
+            terminal_refresh();
+            ansi_state = 0;
+            return 1;
+        }
+        if (c == 'H' || c == 'f') {
+            if (ansi_value == 0) {
+                term_state.cursor_x = 0;
+                term_state.cursor_y = 0;
+                term_state.dirty = 1;
+                terminal_refresh();
             }
             ansi_state = 0;
             return 1;

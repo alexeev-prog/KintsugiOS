@@ -32,4 +32,6 @@ meminfo_t get_meminfo(void);
 void kmemdump(void);
 void kmemcheck(void* ptr);
 void get_freememaddr(void);
+void heap_debug(int enabled);
+int heap_debug_enabled(void);
 #endif

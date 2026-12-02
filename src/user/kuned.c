@@ -37,7 +37,83 @@ static void remember(const char* text, u32 length, u32 cursor) {
 
 #include "syntax.h"
 #include "vikmode.h"
+#include "viktheme.h"
+
+/* Loads /etc/VIK.CFG and ~/.vikrc; missing or malformed files are ignored. */
+static void vik_load_config(vik_settings* settings, const char* path) {
+    tui_stat st;
+    if (!path || !*path || tui_stat_path(path, &st) || st.directory || !st.size) {
+        return;
+    }
+    static char buffer[4096];
+    u32 total = st.size > sizeof(buffer) ? sizeof(buffer) : st.size, got = 0;
+    while (got < total) {
+        int n = syscall(2, (u32)path, got, (u32)(buffer + got), total - got);
+        if (n <= 0) {
+            break;
+        }
+        got += (u32)n;
+    }
+    if (got) {
+        vik_apply_config(settings, buffer, got);
+    }
+}
+
+static void vik_load_settings(vik_settings* settings) {
+    vik_settings_default(settings);
+    vik_load_config(settings, "/etc/VIK.CFG");
+    const char* home = getenv("HOME");
+    if (!home || !*home) {
+        return;
+    }
+    char path[256];
+    u32 n = 0;
+    while (home[n] && n + 7 < sizeof(path)) {
+        path[n] = home[n];
+        ++n;
+    }
+    const char* tail = "/.vikrc";
+    for (u32 i = 0; tail[i] && n + 1 < sizeof(path); ++i) {
+        path[n++] = tail[i];
+    }
+    path[n] = 0;
+    vik_load_config(settings, path);
+}
+
+static int vik_same(const char* a, const char* b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+/* Copies an argument, dropping surrounds and a possible carriage return. */
+static void vik_argument(char* out, u32 capacity, const char* text) {
+    while (*text == ' ') {
+        ++text;
+    }
+    u32 n = 0;
+    while (text[n] && n + 1 < capacity) {
+        out[n] = text[n];
+        ++n;
+    }
+    while (n && (out[n - 1] == ' ' || out[n - 1] == '\r' || out[n - 1] == '\t')) {
+        --n;
+    }
+    out[n] = 0;
+}
+
+static int vik_prefixed(const char* text, const char* prefix) {
+    while (*prefix && *text == *prefix) {
+        ++text;
+        ++prefix;
+    }
+    return !*prefix;
+}
+
 static vik_state vim;
+static char theme_status[48];
 
 static void history_swap(char* text, u32* length, u32* cursor, int forward) {
     char** source = forward ? redo : undo;
@@ -108,10 +184,8 @@ int main(int argc, char** argv) {
     char query[128] = "";
     int insert = !VIK, pending = 0;
     int dirty = 0;
-    unsigned char settings[2] = { 1, 0 }; /* line numbers, dark blue theme */
-    tui_load_settings("/etc/KUNED.CFG", settings, sizeof(settings));
-    settings[0] = !!settings[0];
-    settings[1] = !!settings[1];
+    vik_settings cfg;
+    vik_load_settings(&cfg);
     const char* status =
         VIK ? "VIK | :w save :q quit :q! discard" : "Ctrl+S save | Ctrl+Q quit | arrows/Home/End edit";
     if (*path) {
@@ -140,8 +214,8 @@ int main(int argc, char** argv) {
         }
     }
     for (;;) {
-        u32 gutter = settings[0] ? 6 : 0, width = 80 - gutter;
-        unsigned char color = settings[1] ? 0x17 : 0x07;
+        u32 gutter = cfg.numbers ? 6 : 0, width = 80 - gutter;
+        unsigned char color = cfg.colors.text;
         u32 row = 0, col = 0;
         u32 logical_line = 1, logical_col = 1;
         text[length] = 0;
@@ -177,13 +251,16 @@ int main(int argc, char** argv) {
         u32 r = 0, c = 0;
         syntax_state syntax = { .language = syntax_language(path) };
         u32 line = 1;
-        if (settings[0] && !top) {
-            tui_number(0, 1, line, 0x08);
+        if (cfg.numbers && !top) {
+            tui_number(0, 1, line, cfg.colors.gutter);
         }
         int row_number_drawn = !top;
         for (u32 i = 0; i < length && r < top + 22; i = text_next(text, i)) {
             unsigned char ch = text[i];
-            unsigned char ink = syntax_color(&syntax, text, length, i, color);
+            unsigned char ink = vik_ink(&cfg, cfg.syntax ? syntax_token(&syntax, text, length, i) : ST_TEXT);
+            if (cfg.cursorline && r == row) {
+                ink = (unsigned char)((ink & 0x0f) | (cfg.colors.cursorline & 0xf0));
+            }
             if (VIK && vim.visual) {
                 u32 a = vim.anchor < cursor ? vim.anchor : cursor;
                 u32 b = vim.anchor > cursor ? vim.anchor : cursor;
@@ -192,22 +269,22 @@ int main(int argc, char** argv) {
                     b = vik_end(text, length, b);
                 }
                 if (i >= a && i <= b) {
-                    ink = TUI_VISUAL;
+                    ink = cfg.colors.visual;
                 }
             }
             if (ch == '\n') {
                 ++r;
                 ++line;
                 c = 0;
-                if (settings[0] && r >= top && r < top + 22) {
-                    tui_number(0, r - top + 1, line, 0x08);
+                if (cfg.numbers && r >= top && r < top + 22) {
+                    tui_number(0, r - top + 1, line, cfg.colors.gutter);
                 }
                 row_number_drawn = r >= top;
                 continue;
             }
             if (r >= top) {
-                if (settings[0] && !row_number_drawn && c == 0) {
-                    tui_number(0, r - top + 1, line, 0x08);
+                if (cfg.numbers && !row_number_drawn && c == 0) {
+                    tui_number(0, r - top + 1, line, cfg.colors.gutter);
                     row_number_drawn = 1;
                 }
                 tui_textn(c + gutter, r - top + 1, text + i, 1, ink);
@@ -285,20 +362,87 @@ int main(int argc, char** argv) {
                     tui_theme_choose();
                     continue;
                 }
-                if (command[0] == 's' && command[1] == 'e' && command[2] == 't' && command[3] == ' ') {
-                    if (command[4] == 'n' && command[5] == 'u') {
-                        settings[0] = 1;
-                        status = "Line numbers on";
-                    } else if (command[4] == 'n' && command[5] == 'o' && command[6] == 'n') {
-                        settings[0] = 0;
-                        status = "Line numbers off";
+                if (vik_prefixed(command, "colorscheme") || vik_prefixed(command, "setcolorscheme")) {
+                    char name[24];
+                    vik_argument(
+                        name, sizeof(name), command + (vik_prefixed(command, "colorscheme") ? 11 : 14));
+                    if (!name[0]) {
+                        status = vik_themes[cfg.theme].name;
                     } else {
-                        status = ":set nu | nonu";
+                        int index = vik_theme_index(name);
+                        if (index < 0) {
+                            status = "Unknown colorscheme";
+                        } else {
+                            cfg.theme = index;
+                            cfg.colors = vik_themes[index];
+                            snprintf(
+                                theme_status,
+                                sizeof(theme_status),
+                                "Colorscheme: %s",
+                                vik_themes[index].name);
+                            status = theme_status;
+                        }
+                    }
+                    continue;
+                }
+                if (vik_prefixed(command, "set")) {
+                    const char* arg = command + 3;
+                    while (*arg == ' ') {
+                        ++arg;
+                    }
+                    if (!*arg) {
+                        status = "set nu syntax cursorline tabstop=N theme=NAME";
+                    } else if (vik_same(arg, "nu") || vik_same(arg, "number") || vik_same(arg, "numbers")) {
+                        cfg.numbers = 1;
+                        status = "numbers on";
+                    } else if (
+                        vik_same(arg, "nonu") || vik_same(arg, "nonumber") || vik_same(arg, "nonumbers")) {
+                        cfg.numbers = 0;
+                        status = "numbers off";
+                    } else if (vik_same(arg, "syntax")) {
+                        cfg.syntax = 1;
+                        status = "syntax on";
+                    } else if (vik_same(arg, "nosyntax")) {
+                        cfg.syntax = 0;
+                        status = "syntax off";
+                    } else if (vik_same(arg, "cursorline")) {
+                        cfg.cursorline = 1;
+                        status = "cursorline on";
+                    } else if (vik_same(arg, "nocursorline")) {
+                        cfg.cursorline = 0;
+                        status = "cursorline off";
+                    } else if (vik_prefixed(arg, "tabstop=")) {
+                        int value = 0;
+                        const char* p = arg + 8;
+                        while (*p >= '0' && *p <= '9' && value < 10) {
+                            value = value * 10 + (*p - '0');
+                            ++p;
+                        }
+                        if (!*p && value >= 1 && value <= 8) {
+                            cfg.tabstop = value;
+                            status = "tabstop set";
+                        } else {
+                            status = "tabstop must be 1..8";
+                        }
+                    } else if (vik_prefixed(arg, "theme=")) {
+                        char name[24];
+                        vik_argument(name, sizeof(name), arg + 6);
+                        int index = vik_theme_index(name);
+                        if (index < 0) {
+                            status = "Unknown theme";
+                        } else {
+                            cfg.theme = index;
+                            cfg.colors = vik_themes[index];
+                            snprintf(theme_status, sizeof(theme_status), "Theme: %s", vik_themes[index].name);
+                            status = theme_status;
+                        }
+                    } else {
+                        status = "Unknown option (nu syntax cursorline tabstop theme)";
                     }
                     continue;
                 }
                 if (command[0] == 'h' && command[1] == 'e' && command[2] == 'l' && command[3] == 'p') {
-                    status = "VIK: hjkl move i/a/o insert v/V select d/c/y p/P :w :q :set nu";
+                    status = "VIK: hjkl i/a/o v/V d/c/y p/P :w :q :set :colorscheme/:setcolorscheme NAME";
                     continue;
                 }
                 if (command[0] == 'q' && (!command[1] || (command[1] == '!' && !command[2]))) {
@@ -521,18 +665,24 @@ int main(int argc, char** argv) {
                 status = "Not found";
             }
         } else if (key == 15) {
-            const char* items[] = { "Toggle line numbers", "Toggle theme", "Save settings" };
-            int choice = tui_menu("Editor settings", items, 3, 0);
+            const char* items[] = {
+                "Toggle line numbers", "Next colorscheme", "Toggle cursorline", "Toggle syntax"
+            };
+            int choice = tui_menu("Editor settings", items, 4, 0);
             if (choice == 0) {
-                settings[0] ^= 1;
+                cfg.numbers ^= 1;
             }
             if (choice == 1) {
-                settings[1] ^= 1;
+                cfg.theme = (cfg.theme + 1) % VIK_THEME_COUNT;
+                cfg.colors = vik_themes[cfg.theme];
+                snprintf(theme_status, sizeof(theme_status), "Colorscheme: %s", vik_themes[cfg.theme].name);
+                status = theme_status;
             }
             if (choice == 2) {
-                status = tui_save_settings("/etc/KUNED.CFG", settings, sizeof(settings))
-                    ? "Settings saved"
-                    : "Cannot save settings";
+                cfg.cursorline ^= 1;
+            }
+            if (choice == 3) {
+                cfg.syntax ^= 1;
             }
         } else if (key == 6) {
             if (tui_prompt("Find literal text (after cursor):", query, sizeof(query))) {
@@ -636,15 +786,15 @@ int main(int argc, char** argv) {
             }
             length -= count;
             dirty = 1;
-        } else if (!readonly && key == '\t' && length + 4 <= CAPACITY) {
+        } else if (!readonly && key == '\t' && length + (u32)cfg.tabstop <= CAPACITY) {
             remember(text, length, cursor);
             for (u32 i = length; i > cursor; --i) {
-                text[i + 3] = text[i - 1];
+                text[i + (u32)cfg.tabstop - 1] = text[i - 1];
             }
-            for (u32 i = 0; i < 4; ++i) {
+            for (int i = 0; i < cfg.tabstop; ++i) {
                 text[cursor++] = ' ';
             }
-            length += 4;
+            length += (u32)cfg.tabstop;
             dirty = 1;
         } else if (!readonly && (!VIK || insert) && add && length + add <= CAPACITY) {
             remember(text, length, cursor);

@@ -24,6 +24,7 @@
 #include "../fs/kfs2.h"
 #include "../fs/kfs3.h"
 #include "../fs/vfs.h"
+#include "../kernel/install.h"
 #include "../kernel/log.h"
 #include "../kernel/power.h"
 #include "../kklibc/kklibc.h"
@@ -426,6 +427,12 @@ void process_exit(int status) {
     log_write(message);
     __asm__ volatile("cli" ::: "memory");
     fd_destroy(&current->descriptors);
+    /* The login shell owns the console. When it exits, hand the foreground
+     * back to init so the account picker can redraw instead of staying
+     * hidden behind a non-foreground TUI. */
+    if (current->pid == shell_pid && foreground == current->group) {
+        foreground = init_pid;
+    }
     current->status = status;
     current->state = ZOMBIE;
     for (int i = 0; i < PROCESS_MAX; ++i) {
@@ -1581,6 +1588,9 @@ void syscall_dispatch(syscall_regs_t* r) {
             r->eax = gfxwm_raise((int)r->ebx);
             return;
 
+        case KOS_SYS_GFX_WINDOW_FOCUS:
+            r->eax = gfxwm_focus((int)r->ebx);
+            return;
         case KOS_SYS_GFX_WINDOW_LIST: {
             if (!user_range(r->ebx, r->ecx * sizeof(kos_gui_window_info), 1)) {
                 break;
@@ -1914,6 +1924,10 @@ void syscall_dispatch(syscall_regs_t* r) {
              * notch once; the shell consumes them directly in raw-key mode. */
             kos_mouse snapshot = *mouse_state();
             snapshot.wheel = mouse_take_wheel();
+            /* Движение уже учтено в state драйвером IRQ12; накопленный
+             * pending_dx здесь только сбрасывается, чтобы не удвоить
+             * смещение курсора. */
+            mouse_take_motion(0, 0, 0);
             memcpy((void*)r->ebx, &snapshot, sizeof(snapshot));
             r->eax = 0;
             return;
@@ -1950,6 +1964,70 @@ void syscall_dispatch(syscall_regs_t* r) {
             r->eax = (u32)pci_scan((kos_pci_device*)r->ebx, (int)capacity);
             return;
         }
+        case KOS_SYS_INSTALL: {
+            /* Destructive: clone the running root onto the second disk. Only
+             * root (through sugo) may do it, and every user buffer is
+             * range-checked before it is copied into kernel memory. */
+            if (!current || current->euid != 0) {
+                r->eax = KOS_EPERM;
+                return;
+            }
+            if (r->ebx == 0) {
+                if (!user_range(r->ecx, sizeof(kos_install_info), 1)) {
+                    break;
+                }
+                r->eax = (u32)install_info((kos_install_info*)r->ecx);
+                return;
+            }
+            if (r->ebx == 1) {
+                u32 size = r->edx;
+                if (!size || size > 2u * 1024u * 1024u || (size & 511u) || !user_range(r->ecx, size, 0)) {
+                    r->eax = VFS_EINVAL;
+                    return;
+                }
+                void* buffer = kmalloc(size);
+                if (!buffer) {
+                    r->eax = VFS_ENOMEM;
+                    return;
+                }
+                memcpy(buffer, (void*)r->ecx, size);
+                r->eax = (u32)install_write_boot(buffer, size);
+                kfree(buffer);
+                return;
+            }
+            if (r->ebx == 2) {
+                r->eax = (u32)install_partition();
+                return;
+            }
+            if (r->ebx == 3) {
+                r->eax = (u32)install_clone(r->ecx, r->edx);
+                return;
+            }
+            if (r->ebx == 4) {
+                r->eax = (u32)install_check();
+                return;
+            }
+            break;
+        }
+        case KOS_SYS_KEYBOARD:
+            if (r->ebx == 0) {
+                r->eax = (u32)keyboard_russian();
+                return;
+            }
+            if (r->ebx == 1) {
+                if (!process_foreground()) {
+                    r->eax = KOS_EPERM;
+                    return;
+                }
+                keyboard_set_layout((int)r->ecx);
+                r->eax = 0;
+                return;
+            }
+            if (r->ebx == 2) {
+                r->eax = (u32)keyboard_modifiers();
+                return;
+            }
+            break;
         case KOS_SYS_TTYCTL: {
             /* ebx = fd, ecx = action (0 get, 1 set, 2 isatty), edx = termios*.
              * The syscall is the single POSIX-style control surface for the

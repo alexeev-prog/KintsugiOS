@@ -172,10 +172,14 @@ int gfxwm_fill(int id, int x, int y, u32 width, u32 height, u32 color) {
     if (!clip(id, &x, &y, &width, &height)) {
         return 0;
     }
+    if ((color & 0xff) == ((color >> 8) & 0xff) && (color & 0xff) == ((color >> 16) & 0xff)) {
+        memset(w->pixels + (u32)y * w->width + (u32)x, color & 0xff, width * height * 4);
+        return 0;
+    }
     for (u32 row = 0; row < height; ++row) {
-        for (u32 col = 0; col < width; ++col) {
-            w->pixels[(y + row) * w->width + (x + col)] = color;
-        }
+        u32* line = w->pixels + ((u32)y + row) * w->width + (u32)x;
+        u32 count = width, value = color;
+        __asm__ volatile("cld; rep stosl" : "+D"(line), "+c"(count) : "a"(value) : "memory");
     }
     return 0;
 }
@@ -191,10 +195,9 @@ int gfxwm_blit(int id, const u32* source, int x, int y, u32 width, u32 height) {
     }
     for (u32 row = 0; row < height; ++row) {
         const u32* src = source + row * width;
-        u32* dst = w->pixels + (y + row) * w->width + x;
-        for (u32 col = 0; col < width; ++col) {
-            dst[col] = src[col];
-        }
+        u32* dst = w->pixels + ((u32)y + row) * w->width + (u32)x;
+        u32 count = width;
+        __asm__ volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(count) : : "memory");
     }
     return 0;
 }
@@ -233,14 +236,22 @@ int gfxwm_resize(int id, u32 width, u32 height) {
     if (!pixels) {
         return VFS_ENOMEM;
     }
-    for (u32 i = 0; i < width * height; ++i) {
-        pixels[i] = 0xc0c0c0;
-    }
     /* copy overlapping region */
     u32 copy_width = width < (u32)w->width ? width : (u32)w->width;
     u32 copy_height = height < (u32)w->height ? height : (u32)w->height;
     for (u32 row = 0; row < copy_height; ++row) {
         memcpy(pixels + row * width, w->pixels + row * w->width, copy_width * 4);
+    }
+    for (u32 row = 0; row < height; ++row) {
+        if (row >= copy_height) {
+            for (u32 col = 0; col < width; ++col) {
+                pixels[row * width + col] = 0xc0c0c0;
+            }
+        } else {
+            for (u32 col = copy_width; col < width; ++col) {
+                pixels[row * width + col] = 0xc0c0c0;
+            }
+        }
     }
     kfree(w->pixels);
     w->pixels = pixels;
@@ -267,6 +278,14 @@ int gfxwm_state(int id, int state) {
 
 int gfxwm_raise(int id) {
     ++window_generation;
+    if (!valid_window(id)) {
+        return VFS_ENOENT;
+    }
+    raise_slot(id - 1);
+    return 0;
+}
+
+int gfxwm_focus(int id) {
     if (!valid_window(id)) {
         return VFS_ENOENT;
     }

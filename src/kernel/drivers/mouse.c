@@ -8,6 +8,10 @@
 
 static kos_mouse state = { 640, 400, 0, 0, 0, 0 };
 static u8 packet[4], index, packet_bytes = 3;
+/* Накопительный сдвиг с момента последнего чтения состояния. GUI читает
+ * координаты между пакетами IRQ12, поэтому несколько пакетов за кадр
+ * теряли движение — курсор «подволакивался» на медленных пакетах. */
+static int pending_dx, pending_dy, pending_wheel;
 
 const kos_mouse* mouse_state(void) {
     return &state;
@@ -17,6 +21,24 @@ int mouse_take_wheel(void) {
     int value = state.wheel;
     state.wheel = 0;
     return value;
+}
+
+/* Забирает накопленный с прошлого опроса сдвиг и колёсико, сохраняя
+ * дробный остаток: медленное движение не должно теряться из-за
+ * целочисленного округления. */
+void mouse_take_motion(int* dx, int* dy, int* wheel) {
+    __asm__ volatile("cli" ::: "memory");
+    if (dx) {
+        *dx = pending_dx;
+    }
+    if (dy) {
+        *dy = pending_dy;
+    }
+    if (wheel) {
+        *wheel = pending_wheel;
+    }
+    pending_dx = pending_dy = pending_wheel = 0;
+    __asm__ volatile("sti" ::: "memory");
 }
 
 static int writable(void) {
@@ -90,6 +112,8 @@ void mouse_byte(u8 byte) {
     int dy = packet[2] - ((packet[0] & 0x20) ? 256 : 0);
     state.x += dx;
     state.y -= dy;
+    pending_dx += dx;
+    pending_dy -= dy;
     const framebuffer_info_t* fb = framebuffer_get_info();
     int width = fb->available ? (int)fb->width : 640, height = fb->available ? (int)fb->height : 400;
     if (state.x < 0) {
@@ -114,6 +138,7 @@ void mouse_byte(u8 byte) {
             dz = -4;
         }
         state.wheel += dz;
+        pending_wheel += dz;
         if (state.wheel > 32) {
             state.wheel = 32;
         }

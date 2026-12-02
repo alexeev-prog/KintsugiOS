@@ -369,12 +369,6 @@ static int dirty_rect_hit(gfx_dirty* dirty, int x, int y, int width, int height)
     return x < dirty->right && x + width > dirty->left && y < dirty->bottom && y + height > dirty->top;
 }
 
-static void dirty_window(gfx_dirty* dirty, gui_window* w) {
-    dirty->valid = 0;
-    /* Four-pixel margin covers the focused-window drop shadow. */
-    gfx_dirty_add(dirty, w->x - 4, w->y - 4, w->width + 8, w->height + 8);
-}
-
 /* Content damage: the window rectangle only. Nothing outside the frame can
  * have changed, so the expensive drop shadow does not need recomposing. */
 static void dirty_window_content(gfx_dirty* dirty, gui_window* w) {
@@ -2488,13 +2482,33 @@ static void draw_system(gui_window* w, gfx_surface* s, int content_y, int status
 /* NeXTSTEP style: the menu bar belongs to the screen, not to each window.
  * Client area therefore starts immediately below the title bar. */
 static int window_title_height(void) {
+    if (gui_theme.fluent) {
+        return 32;
+    }
     if (gui_theme.snow) {
         return 24;
     }
     return gui_theme.aqua ? 26 : 24;
 }
 
+/* Fluent caption buttons live on the right edge in three 46 px slots. */
+static int fluent_caption_hit(gui_window* w, int lx, int ly) {
+    if (!gui_theme.fluent || ly < 0 || ly >= 32) {
+        return -1;
+    }
+    int slot = 46;
+    int start = w->width - slot * 3;
+    if (lx < start) {
+        return -1;
+    }
+    int index = (lx - start) / slot;
+    return index > 2 ? -1 : index;
+}
+
 static int window_corner_radius(void) {
+    if (gui_theme.fluent) {
+        return 8;
+    }
     if (!gui_theme.aqua) {
         return 0;
     }
@@ -3013,7 +3027,15 @@ static void draw_window(gui_window* w) {
     int content_y = window_content_y();
     int status_y = w->height - STATUS_HEIGHT;
 
-    if (gui_theme.aqua) {
+    if (gui_theme.fluent) {
+        /* Windows 11 window: Mica body, 8 px corners, one soft shadow and a
+         * hairline that separates chrome from content. */
+        int radius = 8;
+        gfx_clear(s, GFX_FACE);
+        gfx_round_frame(s, 0, 0, w->width, w->height, radius, GFX_RGB(202, 203, 205));
+        gfx_round_rect(s, 1, 1, w->width - 2, w->height - 2, radius - 1, GFX_FACE);
+        gfx_titlebar_next(s, 1, 1, w->width - 2, w->title, active);
+    } else if (gui_theme.aqua) {
         /* Aqua window: pearl body inside a rounded hairline frame, with the
          * client area sunk one level below the chrome. */
         int radius = window_corner_radius();
@@ -3600,35 +3622,26 @@ static void aqua_menu_row(
         0);
 }
 
-/* Apple mark for the Snow Leopard menu bar: an ellipse body with the bite
- * carved out of the right side plus a leaf. Drawn per pixel so the bite shows
- * the actual gradient behind it instead of a guessed fill colour. */
-static void draw_apple_mark(gfx_surface* surface, int cx, int cy) {
-    u32 ink = GFX_RGB(26, 26, 28);
-    for (int dy = -7; dy <= 7; ++dy) {
-        for (int dx = -8; dx <= 8; ++dx) {
-            int body = dx * dx * 24 + (dy - 1) * (dy - 1) * 36 <= 1000;
-            int bite = (dx - 8) * (dx - 8) + (dy + 1) * (dy + 1) <= 16;
-            if (body && !bite) {
-                gfx_fill(surface, cx + dx, cy + dy, 1, 1, ink);
-            }
-        }
-    }
-    gfx_disc(surface, cx + 2, cy - 7, 2, ink);
+/* System menu badge: a small dark tile with the letter K, matching the
+ * Aqua "K" capsule in the other themes. */
+static void draw_system_mark(gfx_surface* surface, int x, int y) {
+    gfx_round_rect(surface, x, y, 20, 16, 4, GFX_RGB(72, 78, 90));
+    gfx_round_frame(surface, x, y, 20, 16, 4, GFX_RGB(40, 44, 54));
+    gfx_text_clipped(surface, x + 6, y + 1, 12, "K", GFX_WHITE, 0);
 }
 
 static void draw_menu_bar(gfx_surface* back) {
     gui_window* active = focused >= 0 && zvalid(focused) ? &windows[focused] : 0;
     if (gui_theme.snow) {
         /* Snow Leopard menu bar: one pearl gradient, a bright top edge, a
-         * single dark rule and the Apple mark at the leading corner. */
+         * single dark rule and the system menu badge at the leading corner. */
         gfx_gradient_v(
             back, 0, 0, screen_width, MENUBAR_HEIGHT, GFX_RGB(251, 251, 252), GFX_RGB(224, 225, 228));
         gfx_hline(back, 0, 0, screen_width, GFX_RGB(255, 255, 255));
         gfx_hline(back, 0, MENUBAR_HEIGHT - 1, screen_width, GFX_RGB(146, 148, 154));
-        draw_apple_mark(back, 16, 12);
+        draw_system_mark(back, 8, 4);
         const char* app = active ? window_app_name(active) : "KintsugiOS";
-        int menu_x = 38;
+        int menu_x = 36;
         gfx_text_clipped(back, menu_x, 6, 132, app, GFX_RGB(18, 18, 20), 0);
         menu_x += gfx_text_width(app) + 18;
         for (int i = 0; i < 4; ++i) {
@@ -3653,6 +3666,36 @@ static void draw_menu_bar(gfx_surface* back) {
                     6,
                     global_menu_titles[i],
                     enabled ? GFX_RGB(24, 24, 28) : GFX_RGB(156, 158, 162),
+                    0);
+            }
+            menu_x += label_width + 18;
+        }
+    } else if (gui_theme.fluent) {
+        /* Windows 11 menu bar: Mica strip, quiet labels, the open menu is an
+         * accent underline rather than a dark capsule. */
+        gfx_mica(back, 0, 0, screen_width, MENUBAR_HEIGHT, GFX_RGB(243, 243, 243), GFX_RGB(246, 246, 247), 4);
+        gfx_hline(back, 0, MENUBAR_HEIGHT - 1, screen_width, GFX_RGB(228, 228, 229));
+        gfx_round_rect(back, 8, 4, 24, 16, 4, gui_theme.accent);
+        gfx_text_clipped(back, 14, 5, 16, "K", GFX_WHITE, 0);
+        const char* app = active ? window_app_name(active) : "KintsugiOS";
+        int menu_x = 40;
+        gfx_text_clipped(back, menu_x, 7, 132, app, GFX_RGB(28, 28, 28), 0);
+        menu_x += gfx_text_width(app) + 16;
+        for (int i = 0; i < 4; ++i) {
+            int enabled = global_menu_enabled(active, i);
+            int open = global_menu_column == i;
+            int label_width = gfx_text_width(global_menu_titles[i]);
+            if (open) {
+                gfx_fill(back, menu_x - 5, 1, label_width + 12, MENUBAR_HEIGHT - 2, GFX_RGB(233, 236, 240));
+                gfx_fill(back, menu_x - 2, MENUBAR_HEIGHT - 3, label_width + 6, 2, gui_theme.accent);
+                gfx_text(back, menu_x, 7, global_menu_titles[i], GFX_RGB(20, 20, 20), 0);
+            } else {
+                gfx_text(
+                    back,
+                    menu_x,
+                    7,
+                    global_menu_titles[i],
+                    enabled ? GFX_RGB(34, 34, 34) : GFX_RGB(160, 160, 162),
                     0);
             }
             menu_x += label_width + 18;
@@ -3821,7 +3864,12 @@ static void dock_panel_rect(int* out_x, int* out_y, int* out_w, int* out_h) {
 static int dock_slot_size(int key, int icon) {
     int size = key == dock_mag_key ? icon + (icon / 2 * dock_mag) / 100 : icon;
     int maximum = DOCK_HEIGHT - DOCK_REFLECTION - 10;
-    return size > maximum ? maximum : size;
+    if (size > maximum) {
+        size = maximum;
+    }
+    /* Even steps: a continuously changing size forced a fresh pictogram render
+     * for every mouse packet, which is what made the Dock hover stutter. */
+    return size & ~1;
 }
 
 /* NeXTSTEP dock behaviour: the tile under the pointer magnifies. Return a
@@ -3962,6 +4010,86 @@ static int window_pictogram_kind(const gui_window* w) {
     }
 }
 
+/* The Dock shelf (shadow, gradient, hairline, tray pill) only changes with the
+ * theme, the wallpaper or the panel rectangle, but hover magnification used to
+ * repaint it on every frame. Render it once into a cached surface and blit. */
+#define DOCK_CACHE_MARGIN 5
+static gfx_surface* dock_cache;
+static int dock_cache_x, dock_cache_y, dock_cache_w, dock_cache_h;
+static int dock_cache_theme = -1;
+static gfx_surface* dock_cache_wallpaper;
+static u32 dock_cache_desktop;
+
+static void dock_chrome(
+    gfx_surface* target, int ox, int oy, int width, int height, int base_y, int live_panel_y) {
+    int base_rel = oy + (base_y - live_panel_y);
+    if (gui_theme.fluent) {
+        /* Windows 11 taskbar shelf: a light Mica slab with rounded corners,
+         * a hairline and a single accent separator holding the clock. */
+        gfx_round_rect(target, ox, oy, width, height, 12, GFX_RGB(243, 243, 244));
+        gfx_mica(
+            target, ox + 1, oy + 1, width - 2, height - 2, GFX_RGB(247, 247, 248), GFX_RGB(239, 239, 240), 4);
+        gfx_round_frame(target, ox, oy, width, height, 12, GFX_RGB(222, 222, 224));
+        gfx_hline(target, ox + 12, oy + 1, width - 24, GFX_RGB(255, 255, 255));
+    } else if (gui_theme.snow) {
+        /* Snow Leopard 3D Dock: a dark translucent shelf, a lit top edge and
+         * a reflective floor that the icons appear to stand on. */
+        gfx_round_gradient(target, ox, oy, width, height, 10, GFX_RGB(104, 108, 118), GFX_RGB(36, 38, 44));
+        gfx_round_frame(target, ox, oy, width, height, 10, GFX_RGB(16, 18, 22));
+        gfx_hline(target, ox + 12, oy + 1, width - 24, GFX_RGB(178, 184, 196));
+        gfx_hline(target, ox + 2, base_rel, width - 4, GFX_RGB(96, 100, 110));
+        gfx_tint(
+            target,
+            ox + 2,
+            base_rel + 1,
+            width - 4,
+            height - (base_rel - oy) - 1,
+            GFX_RGB(140, 146, 160),
+            46);
+    } else if (gui_theme.aqua) {
+        gfx_round_gradient(target, ox, oy, width, height, 16, GFX_RGB(248, 249, 252), GFX_RGB(212, 216, 224));
+        gfx_round_frame(target, ox, oy, width, height, 16, GFX_RGB(148, 152, 160));
+        gfx_hline(target, ox + 16, oy + 1, width - 32, GFX_RGB(255, 255, 255));
+        gfx_hline(target, ox + 16, oy + 2, width - 32, GFX_RGB(238, 240, 244));
+    } else {
+        gfx_fill(target, ox, oy, width, height, GFX_FACE);
+        gfx_bevel(target, ox, oy, width, height, 1);
+    }
+}
+
+static gfx_surface* dock_background(int panel_x, int panel_y, int panel_w, int panel_h, int base_y) {
+    int margin = DOCK_CACHE_MARGIN;
+    int width = panel_w + margin * 2, height = panel_h + margin * 2;
+    if (dock_cache && dock_cache_x == panel_x && dock_cache_y == panel_y && dock_cache_w == panel_w
+        && dock_cache_h == panel_h && dock_cache_theme == gfx_theme_id()
+        && dock_cache_wallpaper == wallpaper_surface && dock_cache_desktop == desktop_color) {
+        return dock_cache;
+    }
+    if (dock_cache) {
+        gfx_surface_destroy(dock_cache);
+        dock_cache = 0;
+    }
+    dock_cache = gfx_surface_create(width, height);
+    if (!dock_cache) {
+        return 0;
+    }
+    dock_cache_x = panel_x;
+    dock_cache_y = panel_y;
+    dock_cache_w = panel_w;
+    dock_cache_h = panel_h;
+    dock_cache_theme = gfx_theme_id();
+    dock_cache_wallpaper = wallpaper_surface;
+    dock_cache_desktop = desktop_color;
+    if (wallpaper_surface) {
+        gfx_blit(dock_cache, 0, 0, wallpaper_surface, panel_x - margin, panel_y - margin, width, height);
+    } else {
+        gfx_fill(dock_cache, 0, 0, width, height, desktop_color);
+    }
+    gfx_soft_shadow(dock_cache, margin, margin, panel_w, panel_h, 16, 4);
+    dock_chrome(dock_cache, margin, margin, panel_w, panel_h, base_y, panel_y);
+    return dock_cache;
+}
+
 static void draw_taskbar(gfx_surface* back) {
     int panel_x, panel_y, panel_w, panel_h;
     dock_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
@@ -3971,33 +4099,17 @@ static void draw_taskbar(gfx_surface* back) {
     dock_layout(&start_x, &pinned_count, &running_count);
     int base_y = panel_y + panel_h - DOCK_REFLECTION - 4;
 
-    /* Floating glass slab with a soft cast shadow, macOS Dock style. */
-    gfx_soft_shadow(back, panel_x, panel_y, panel_w, panel_h, 16, 4);
-    if (gui_theme.snow) {
-        /* Snow Leopard 3D Dock: a dark translucent shelf, a lit top edge and
-         * a reflective floor that the icons appear to stand on. */
-        gfx_round_gradient(
-            back, panel_x, panel_y, panel_w, panel_h, 10, GFX_RGB(104, 108, 118), GFX_RGB(36, 38, 44));
-        gfx_round_frame(back, panel_x, panel_y, panel_w, panel_h, 10, GFX_RGB(16, 18, 22));
-        gfx_hline(back, panel_x + 12, panel_y + 1, panel_w - 24, GFX_RGB(178, 184, 196));
-        gfx_hline(back, panel_x + 2, base_y, panel_w - 4, GFX_RGB(96, 100, 110));
-        gfx_tint(
+    gfx_surface* shelf = dock_background(panel_x, panel_y, panel_w, panel_h, base_y);
+    if (shelf) {
+        gfx_blit(
             back,
-            panel_x + 2,
-            base_y + 1,
-            panel_w - 4,
-            panel_h - (base_y - panel_y) - 1,
-            GFX_RGB(140, 146, 160),
-            46);
-    } else if (gui_theme.aqua) {
-        gfx_round_gradient(
-            back, panel_x, panel_y, panel_w, panel_h, 16, GFX_RGB(248, 249, 252), GFX_RGB(212, 216, 224));
-        gfx_round_frame(back, panel_x, panel_y, panel_w, panel_h, 16, GFX_RGB(148, 152, 160));
-        gfx_hline(back, panel_x + 16, panel_y + 1, panel_w - 32, GFX_RGB(255, 255, 255));
-        gfx_hline(back, panel_x + 16, panel_y + 2, panel_w - 32, GFX_RGB(238, 240, 244));
-    } else {
-        gfx_fill(back, panel_x, panel_y, panel_w, panel_h, GFX_FACE);
-        gfx_bevel(back, panel_x, panel_y, panel_w, panel_h, 1);
+            panel_x - DOCK_CACHE_MARGIN,
+            panel_y - DOCK_CACHE_MARGIN,
+            shelf,
+            0,
+            0,
+            shelf->width,
+            shelf->height);
     }
 
     static const int pinned_kind[6] = { 0, 1, 2, 3, 4, 5 };
@@ -4064,7 +4176,11 @@ static void draw_taskbar(gfx_surface* back) {
     /* Status tray: a separate glass pill on the right, like menu extras. */
     int pill_x = tray_x + 2;
     int pill_w = screen_width - pill_x - 6;
-    if (gui_theme.aqua) {
+    if (gui_theme.fluent) {
+        gfx_round_rect(back, pill_x, panel_y, pill_w, panel_h, 10, GFX_RGB(243, 243, 244));
+        gfx_round_frame(back, pill_x, panel_y, pill_w, panel_h, 10, GFX_RGB(224, 224, 226));
+        gfx_hline(back, pill_x + 14, panel_y + 1, pill_w - 28, GFX_RGB(255, 255, 255));
+    } else if (gui_theme.aqua) {
         gfx_round_gradient(
             back, pill_x, panel_y, pill_w, panel_h, 15, GFX_RGB(247, 248, 251), GFX_RGB(219, 222, 229));
         gfx_round_frame(back, pill_x, panel_y, pill_w, panel_h, 15, GFX_RGB(154, 158, 166));
@@ -4826,6 +4942,31 @@ static void cursor_erase(void) {
     cursor_drawn = 0;
 }
 
+/* Перемещение указателя без перерисовки содержимого: достаточно вернуть
+ * пиксели, которые были под прежним курсором, и наложить спрайт на новом
+ * месте. Оба прямоугольника обводятся одной областью ущерба, а сам кадр
+ * рабочий стол собирает методом исключения (экранное изображение минус
+ * пиксели курсора), поэтому двойной шов не появляется. */
+static void cursor_glide(int old_x, int old_y, int x, int y) {
+    gfx_dirty dirty = { 0, 0, 0, 0, 0 };
+    int left = old_x < x ? old_x : x;
+    int top = old_y < y ? old_y : y;
+    int right = (old_x > x ? old_x : x) + CURSOR_WIDTH;
+    int bottom = (old_y > y ? old_y : y) + CURSOR_HEIGHT;
+    gfx_dirty_add(&dirty, left, top, right - left, bottom - top);
+    cursor_restore(old_x, old_y);
+    cursor_x = x;
+    cursor_y = y;
+    cursor_capture(x, y);
+    cursor_paint(x, y);
+    cursor_drawn = 1;
+    cursor_bounds(x, y, &left, &top, &right, &bottom);
+    if (right > 0 && bottom > 0) {
+        gfx_dirty_add(&dirty, left, top, right, bottom);
+    }
+    gfx_present_dirty(desktop, 0, 0, &dirty);
+}
+
 static void cursor_move(int x, int y, gfx_dirty* extra) {
     if (!extra && cursor_drawn && x == cursor_x && y == cursor_y) {
         return; /* no motion: do not touch the framebuffer at all */
@@ -4912,11 +5053,6 @@ static void compose(gfx_dirty* dirty) {
         if (!w->used || w->minimized || !dirty_rect_hit(dirty, w->x, w->y, w->width, w->height)) {
             continue;
         }
-        /* The drag path composites the scene without this window and then
-         * paints it at its new origin, so it must not appear twice. */
-        if (dragging && drag_index >= 0 && index == drag_index) {
-            continue;
-        }
         if (w->anim_open) {
             /* Ease-out scale: fast at first, settling gently at 1.0. */
             static const int num[11] = { 30, 32, 34, 36, 37, 38, 39, 39, 40, 40, 40 };
@@ -4951,22 +5087,25 @@ static void compose(gfx_dirty* dirty) {
          * is strictly inside the frame (typing, scrolling) it cannot have
          * changed, so skip the layered rounded-rect fill entirely. */
         int content_only = dirty_within_rect(dirty, w->x, w->y, w->width, w->height);
-        if ((w - windows) == focused && !content_only && !dragging) {
-            if (gui_theme.aqua) {
+        int drag_fast = dragging && drag_index >= 0 && index == drag_index;
+        if ((w - windows) == focused && !content_only) {
+            if ((gui_theme.aqua || gui_theme.fluent) && !drag_fast) {
                 gfx_soft_shadow(desktop, w->x, w->y, w->width, w->height, window_corner_radius(), 3);
             } else {
                 gfx_fill(desktop, w->x + 3, w->y + 3, w->width, w->height, GFX_RGB(140, 145, 152));
             }
         }
         /* Copy only the damaged part of the (retained) window surface. A full
-         * window still uses the rounded blit so the corner AA stays exact. */
+         * window still uses the rounded blit so the corner AA stays exact.
+         * While dragging, a plain rectangular blit and a solid shadow keep the
+         * frame budget low; the rounded corners return on the next idle frame. */
         int bx0 = dirty->left > w->x ? dirty->left : w->x;
         int by0 = dirty->top > w->y ? dirty->top : w->y;
         int bx1 = dirty->right < w->x + w->width ? dirty->right : w->x + w->width;
         int by1 = dirty->bottom < w->y + w->height ? dirty->bottom : w->y + w->height;
         if (bx1 > bx0 && by1 > by0) {
             int full = bx0 == w->x && by0 == w->y && bx1 == w->x + w->width && by1 == w->y + w->height;
-            if (gui_theme.aqua && full && window_corner_radius() > 0) {
+            if ((gui_theme.aqua || gui_theme.fluent) && full && !drag_fast && window_corner_radius() > 0) {
                 gfx_blit_round(desktop, w->x, w->y, w->surface, window_corner_radius());
             } else {
                 gfx_blit(desktop, bx0, by0, w->surface, bx0 - w->x, by0 - w->y, bx1 - bx0, by1 - by0);
@@ -5227,14 +5366,9 @@ static void drag_move(gui_window* w, int old_x, int old_y) {
     compose_hold_present = 1;
     compose(&dirty);
     compose_hold_present = 0;
-    if (gui_theme.aqua) {
-        if (drag_index == focused) {
-            gfx_soft_shadow(desktop, w->x, w->y, w->width, w->height, window_corner_radius(), 4);
-        }
-        gfx_blit_round(desktop, w->x, w->y, w->surface, window_corner_radius());
-    } else {
-        gfx_blit(desktop, w->x, w->y, w->surface, 0, 0, w->width, w->height);
-    }
+    /* compose() already painted the shadow and the window for the union of
+     * the old and new rectangles; repainting the whole window here doubled
+     * the work of every drag frame. */
     cursor_move(gui_mouse.x, gui_mouse.y, &dirty);
 }
 
@@ -5579,9 +5713,10 @@ int main(int argc, char** argv) {
         }
         syscall(KOS_SYS_MOUSE, (u32)&mouse, 0, 0, 0);
         int old_x = gui_mouse.x, old_y = gui_mouse.y;
+        /* Sampled only when something real changed: sequence grows on every
+         * poll, so it can schedule a frame but must not decide content. */
         int mouse_changed = mouse.x != gui_mouse.x || mouse.y != gui_mouse.y
-            || mouse.buttons != gui_mouse.buttons || mouse.wheel != gui_mouse.wheel
-            || mouse.sequence != gui_mouse.sequence;
+            || mouse.buttons != gui_mouse.buttons || mouse.wheel != gui_mouse.wheel;
         gui_mouse = mouse;
         /* The pointer hit area extends a couple of pixels past the visible
          * sprite so thin NeXTSTEP-style controls stay easy to grab. */
@@ -5594,8 +5729,12 @@ int main(int argc, char** argv) {
                 if (dragging) {
                     /* drag_move() owns the frame: it recomposes the scene,
                      * paints the moving window and presents once. */
-                } else {
+                } else if (changed || gui_defer_present || context_open || menu || global_menu_column >= 0) {
                     cursor_move(mouse.x, mouse.y, 0);
+                } else {
+                    /* Чистое перемещение: два маленьких прямоугольника
+                     * вместо пересборки всего экрана. */
+                    cursor_glide(old_x, old_y, mouse.x, mouse.y);
                 }
                 if (context_open) {
                     int mx, my, mw, mh;
@@ -6138,8 +6277,23 @@ int main(int argc, char** argv) {
                         if (target >= 0) {
                             gui_window* w = &windows[target];
                             int lx = mouse.x - w->x, ly = mouse.y - w->y;
-                            if (ly >= TITLE_BUTTON_Y && ly < TITLE_BUTTON_Y + TITLE_BUTTON_SIZE
-                                && lx >= TITLE_CLOSE_X && lx < TITLE_ZOOM_X + TITLE_BUTTON_SIZE) {
+                            int caption = fluent_caption_hit(w, lx, ly);
+                            if (gui_theme.fluent && caption >= 0) {
+                                if (caption == 2) {
+                                    close_window(w);
+                                } else if (caption == 0) {
+                                    w->minimized = 1;
+                                    if (focused == target) {
+                                        focused = -1;
+                                    }
+                                } else {
+                                    toggle_maximize(w);
+                                }
+                                changed = 1;
+                            } else if (
+                                !gui_theme.fluent && ly >= TITLE_BUTTON_Y
+                                && ly < TITLE_BUTTON_Y + TITLE_BUTTON_SIZE && lx >= TITLE_CLOSE_X
+                                && lx < TITLE_ZOOM_X + TITLE_BUTTON_SIZE) {
                                 if (lx < TITLE_CLOSE_X + TITLE_BUTTON_SIZE) {
                                     close_window(w);
                                 } else if (lx < TITLE_MIN_X + TITLE_BUTTON_SIZE) {

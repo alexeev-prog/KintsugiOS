@@ -29,7 +29,7 @@ def run(*arguments, probe=False):
     return True
 
 
-for directory in ("BIN", "BOOT", "ETC", "ETC/THEMES", "ETC/MUSIC", "HOME", "TMP", "MAN", "VAR", "VAR/LOG"):
+for directory in ("BIN", "BOOT", "ETC", "ETC/THEMES", "ETC/MUSIC", "HOME", "TMP", "MAN", "VAR", "VAR/LOG", "IMAGES"):
     print(f"Checking directory: {directory}", flush=True)
     if not run("mdir", "-i", image, f"::/{directory}/", probe=True):
         run("mmd", "-i", image, f"::/{directory}")
@@ -47,6 +47,8 @@ run("mcopy", "-o", "-i", image, "system/PROFILE", "::/etc/PROFILE")
 for extra in ("system/SERVICES", "system/VOLUME.CFG"):
     if Path(extra).is_file():
         run("mcopy", "-o", "-i", image, extra, f"::/etc/{Path(extra).name}")
+for asset in sorted(Path("system/images/kgs").glob("*")):
+    run("mcopy", "-o", "-i", image, str(asset), f"::/images/{asset.name}")
 for music in sorted(Path("system/music").glob("*.kms")):
     run("mcopy", "-o", "-i", image, str(music), f"::/etc/MUSIC/{music.name}")
 for page in sorted(Path("system/man").glob("*.MAN")):

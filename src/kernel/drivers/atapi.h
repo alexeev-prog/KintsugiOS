@@ -3,10 +3,14 @@
 
 #include "../kklibc/ctypes.h"
 
-/* Minimal ATAPI PIO reader for a CD-ROM on the secondary IDE channel.
- * Only READ(10) is implemented; no DMA, interrupts or audio commands. */
+/* ATAPI CD-ROM reader on the secondary IDE channel: READ(10) over bus-master
+ * DMA with a PIO fallback. No interrupts or audio commands. */
 int atapi_init(void);
 int atapi_present(void);
+int atapi_media_ready(void);
 int atapi_read_block(u32 lba, void* buffer);
+int atapi_dma_enabled(void);
+u32 atapi_dma_reads(void);
+u32 atapi_dma_failures(void);
 
 #endif

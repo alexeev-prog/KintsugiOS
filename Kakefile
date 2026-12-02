@@ -1,0 +1,6 @@
+# Kakefile is intentionally make-compatible. Kake looks for it first,
+# then falls back to Makefile.
+all: hello
+
+hello:
+	echo "Kake: Kintsugi Make works"

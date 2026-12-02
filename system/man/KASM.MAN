@@ -10,13 +10,15 @@ DESCRIPTION
     KASM assembles a small Intel-syntax subset directly into an ELF32 ET_EXEC
     image loadable by the KintsugiOS ELF loader. It keeps two sections
     (`.text`, `.data`) and resolves forward label references in a fixup pass.
+    Instructions may be indented; labels may start in the first column.
 
 SYNTAX
     Labels        name:
     Sections      section .text / section .data
-    Data          db 1 / dw 256 / dd label
+    Data          db 1, 2 / dw 256, 512 / dd label, 3
+    Alignment     align 16 / .align 16
     Comments      ; text to end of line
-    Numbers       decimal or 0x hexadecimal
+    Numbers       decimal or 0x hexadecimal; character runs in db
 
 INSTRUCTIONS
     mov/add/sub/cmp/and/or reg, reg|imm
@@ -24,11 +26,28 @@ INSTRUCTIONS
     jmp/call label      je/jne/jl/jg/jle/jge/ja/jb label
     int imm             nop / ret / hlt
 
-    Registers: eax ecx edx ebx esp ebp esi edi (and 8-bit al..bh for data).
+    Registers: eax ecx edx ebx esp ebp esi edi (32-bit only).
 
 OUTPUT
     The ELF entry point is `_start` when defined, otherwise the first byte
-    of `.text`. Default output path is /tmp/KASM.OUT.ELF.
+    of `.text`. Default output path is /tmp/KASM.OUT.ELF. Text and data share
+    one R+X PT_LOAD; .data is readable but not writable at run time.
+
+EXAMPLE
+    section .text
+    global _start
+    _start:
+        mov eax, 23
+        mov ebx, 1
+        mov ecx, msg
+        mov edx, 16
+        int 0x80
+        mov eax, 0
+        mov ebx, 0
+        int 0x80
+
+    section .data
+    msg: db 'Hello from KASM', 10
 
 SEE ALSO
-    kcc(1), kced(1), docs/C_COMPILER_PLAN.md
+    kcc(1), kake(1), docs/C_COMPILER_PLAN.md

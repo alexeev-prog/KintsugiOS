@@ -134,6 +134,36 @@ int main(void) {
     vik_key(&vim, text, &length, &cursor, 'l', 0, &insert, &dirty);
     vik_key(&vim, text, &length, &cursor, 'c', 0, &insert, &dirty);
     assert(insert && !vim.visual && length == before - 2);
+    {
+        vik_state keys = { 0 };
+        char buffer[CAPACITY] = "alpha beta\nint f(int x) {\n  return x;\n}\n";
+        u32 size = strlen(buffer), at = 0;
+        int edit = 0, changed = 0;
+        assert(vik_key(&keys, buffer, &size, &at, 'f', 0, &edit, &changed));
+        assert(vik_key(&keys, buffer, &size, &at, 'b', 0, &edit, &changed));
+        assert(at == 6);
+        u32 paren = 0;
+        while (buffer[paren] != '(') {
+            ++paren;
+        }
+        at = paren;
+        assert(vik_key(&keys, buffer, &size, &at, '%', 0, &edit, &changed));
+        assert(buffer[at] == ')' && at > paren);
+        at = 11;
+        u32 before_join = size;
+        assert(vik_key(&keys, buffer, &size, &at, 'J', 0, &edit, &changed));
+        assert(size < before_join && !memcmp(buffer + 11, "int f(int x) { return x;", 23));
+        at = 0;
+        assert(vik_key(&keys, buffer, &size, &at, '>', 0, &edit, &changed));
+        assert(vik_key(&keys, buffer, &size, &at, '>', 0, &edit, &changed));
+        assert(!memcmp(buffer, "    alpha", 9));
+        assert(vik_key(&keys, buffer, &size, &at, 'r', 0, &edit, &changed));
+        assert(vik_key(&keys, buffer, &size, &at, 'X', 0, &edit, &changed));
+        assert(buffer[4] == 'X');
+        for (int i = 0; i < 27; ++i) {
+            free(keys.registers[i]);
+        }
+    }
     for (int i = 0; i < 27; ++i) {
         free(vim.registers[i]);
     }

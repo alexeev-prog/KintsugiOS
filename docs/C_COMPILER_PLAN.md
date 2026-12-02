@@ -104,6 +104,10 @@ factor    := NUM | IDENT | '(' expr ')'
 
 ## 5. Этапы (checkbox)
 
+> Актуальный статус возможностей и ограничений — `docs/KCC_RU.md`.
+> Чекбоксы ниже фиксируют исходный план; 0.3–0.6 закрыты частично и не
+> означают полную совместимость с C99/POSIX.
+
 * [x] **0.1** Lexer + LL(1) parser + x86 emitter + hex output (`KCC.ELF`).
 * [x] **0.2** ELF32 writer: `e_ident`, program header, `_start`-trampoline,
        syscall-backed libc (`putchar/write/sleep/exit`). Проверено в QEMU:

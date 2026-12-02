@@ -1,16 +1,18 @@
   KCC(1)                       KintsugiOS                       KCC(1)
 
 NAME
-    kcc - stage-0 C compiler foothold (lexer, parser, x86-32 emitter)
+    kcc - in-OS C compiler (C99 subset)
 
 SYNOPSIS
-    kcc [-o OUTPUT.ELF] [SOURCE.C]
+    kcc [-std=c99|gnu99] [-Dname[=value]] [-Ipath] [-nostdlib]
+        [-o OUTPUT.ELF] SOURCE.C ...
+    kcc -E|-S|-dump SOURCE.C
 
 DESCRIPTION
-    KCC compiles a small subset of C into x86-32 machine code. With -o it
-    writes a valid ELF32 executable that runs directly under KintsugiOS.
-    It exists as the bootstrap point for an owned toolchain: each stage
-    (lexer, recursive descent parser, emitter) is independent and bounded.
+    KCC compiles a C99-flavoured subset directly inside KintsugiOS. It
+    reads source through the VFS, resolves headers itself, emits x86-32
+    code and writes an ELF32 ET_EXEC image that the native loader runs.
+    No host compiler, assembler or linker is involved.
 
     Supported subset:
 
@@ -18,27 +20,51 @@ DESCRIPTION
                      if (a < b) return b - a;
                      return a + b; }
 
-    C99-flavoured subset: int/char locals, pointers (int *p, &x, *p = v),
-    string literals, if/else, while, for, i++/i--, nested blocks, return,
-    and + - * / == != < <= > >=. Built-ins: printf (compile-time expansion
-    of %d/%u/%x/%c/%s/%%), putchar(c), getchar(), write(fd,buf,len),
-    sleep(ms), exit(code).
+    Types: void, char, short, int, long, unsigned, pointers, arrays,
+    struct, union, enum, typedef and sizeof. Globals, function pointers,
+    va_list/va_start/va_arg/va_end, multi-file translation units and
+    forward calls are supported. Statements include if/else, while,
+    do/while, for (with a declaration), break, continue and return.
+    Expressions include arithmetic, shifts, bitwise operators, logical
+    operators, prefix/postfix ++/--, compound assignments, member access,
+    indexing and calls.
+
+    Built-in headers (stdio.h, stdlib.h, string.h, unistd.h, fcntl.h,
+    stddef.h, stdint.h, stdarg.h, stdbool.h, errno.h, sys/types.h) work
+    without files on disk. The built-in runtime provides strlen, strcmp,
+    strncmp, strcpy, strncpy, memset, memcpy, memcmp, atoi, abs, puts and
+    fputs. printf expands a literal format supporting %d, %u, %x, %c, %s
+    and %%; %d is signed. putchar, getchar, write, read, open, close,
+    sleep and exit are syscall-backed thunks.
+
+    -std=c99 and -std=gnu99 are accepted; GNU extensions are not
+    implemented. -D, -U, -I, -o, -v, -E, -S, -dump, -demo and -nostdlib
+    are supported. Compatibility flags such as -Wall, -O2 and -g are
+    accepted but do not enable an optimiser or debug info. -c is not
+    implemented; sources are linked directly in one invocation.
 
 OUTPUT
-    Without -o, KCC prints a hexadecimal dump of the generated code.
-    With -o, it writes an ET_EXEC ELF32 image (one R+X PT_LOAD at 0x40000000)
-    containing a _start trampoline and syscall-backed libc thunks. The GUI
-    code editor uses exactly this path via its Build/Run toolbar.
+    With -o, KCC writes an ELF32 image with two PT_LOAD segments: R+X code
+    at 0x40000000 and, when globals exist, RW data on the next page.
+    -S and -dump print a hexadecimal dump of the generated code; -E prints
+    the preprocessed source.
 
 EXIT STATUS
     0   compilation succeeded
-    1   input file could not be opened
-    2   subset violation (output may be incomplete)
+    1   output could not be written
+    2   subset violation, unsupported option or missing input
 
 NOTES
     Code uses the x86 stack as the expression stack and locals at
-    [ebp - 4*(index+1)]. Rel32 branch fields are patched after code generation.
-    No heap allocation: source 16 KiB, code 8 KiB, locals 32, branches 64.
+    [ebp - 4*(index+1)]. Rel32 branch and call fields are patched after
+    code generation. Bounded buffers: source 48 KiB, code 64 KiB,
+    globals 96, locals 128, branch patches 4096.
+
+    This is not a complete C99 or POSIX implementation. float/double,
+    switch, goto, function-like macros, printf field widths and object
+    files are not available. The POSIX-looking APIs are KintsugiOS
+    wrappers, not a full libc.
 
 SEE ALSO
-    kced(1), kuned(1), docs/C_COMPILER_PLAN.md, docs/BACKLOG_2026.md
+    kasm(1), kake(1), kced(1), kuned(1), docs/KCC_RU.md,
+    docs/C_COMPILER_PLAN.md

@@ -272,7 +272,9 @@ int iso9660_init(void) {
     if (mounted) {
         return 1;
     }
-    if (!ata_disks[1].size) {
+    /* The CD lives on the secondary IDE channel; ata_disks[] only describes
+     * the primary channel, so asking it made ISO mode silently inactive. */
+    if (!atapi_media_ready()) {
         return 0;
     }
     block_buffer = kmalloc(ISO_BLOCK * 4);
@@ -282,10 +284,18 @@ int iso9660_init(void) {
     u32 pvd_root_extent = 0, pvd_root_size = 0, pvd_blocks = 0;
     u32 joliet_root_extent = 0, joliet_root_size = 0;
     int have_pvd = 0, have_joliet = 0;
+    u32 failures = 0;
     for (u32 lba = ISO_PVD_LBA; lba < ISO_PVD_LBA + 48; ++lba) {
         if (iso_raw_blocks(lba, 1) == 0) {
+            /* A disc that stops answering will not recover inside this scan;
+             * bailing out avoids dozens of timeouts on a failing drive. */
+            if (++failures > 4) {
+                break;
+            }
+            log_event("DEBUG", "iso9660", "read failed at lba %u", lba);
             continue;
         }
+        failures = 0;
         const u8* desc = block_buffer;
         if (desc[0] == 255) {
             break;
@@ -293,7 +303,10 @@ int iso9660_init(void) {
         if (desc[1] != 'C' || desc[2] != 'D' || desc[3] != '0' || desc[4] != '0' || desc[6] != 1) {
             continue;
         }
-        if (le32(desc + 128) != ISO_BLOCK) {
+        /* Logical block size is both-endian *16-bit* at offset 128: reading
+         * it as 32-bit picked up the byte-swapped copy too (0x00080800) and
+         * every valid descriptor was rejected. */
+        if ((u32)(desc[128] | (desc[129] << 8)) != ISO_BLOCK) {
             continue;
         }
         if (!have_pvd && desc[0] == 1) {

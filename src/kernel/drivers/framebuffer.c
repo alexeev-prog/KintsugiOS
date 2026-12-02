@@ -172,6 +172,10 @@ u32 framebuffer_theme_index(void) {
     return active_theme;
 }
 
+u32 framebuffer_theme_count(void) {
+    return KOS_FRAMEBUFFER_THEMES;
+}
+
 u32 framebuffer_scale_index(void) {
     return scale_index;
 }
@@ -184,11 +188,36 @@ u32 framebuffer_font_size_index(void) {
     return font_size_index;
 }
 
-static const u32 colors[16] = { 0x141820, 0x304c78, 0x69a879, 0x66adb5, 0xc66e72, 0xa88bbd,
-                                0xc5a36a, 0xcbd0d8, 0x687383, 0x729bd0, 0x95c69c, 0x94d5dc,
-                                0xed9696, 0xc6ade0, 0xebce91, 0xf3f2ed };
-
 void framebuffer_theme(u32 theme) {
+    /* Every theme is a 16-entry VGA-attribute palette: index 0 is the cell
+     * background, 15 the brightest foreground, 7 light gray, 8 dark gray, 14
+     * the cursor/brightest accent and 4/12 the "danger" tint (mouse outline,
+     * error highlights read it). Palette order follows the DOS attribute
+     * layout so existing attribute-driven programs keep working. */
+    static const u32 classic[16] = { 0x141820, 0x304c78, 0x69a879, 0x66adb5, 0xc66e72, 0xa88bbd,
+                                     0xc5a36a, 0xcbd0d8, 0x687383, 0x729bd0, 0x95c69c, 0x94d5dc,
+                                     0xed9696, 0xc6ade0, 0xebce91, 0xf3f2ed };
+    static const u32 gruvbox[16] = { 0x282828, 0x458588, 0x98971a, 0x689d6a, 0xcc241d, 0xb16286,
+                                     0xd79921, 0xa89984, 0x928374, 0x83a598, 0xb8bb26, 0x8ec07c,
+                                     0xfb4934, 0xd3869b, 0xfabd2f, 0xebdbb2 };
+    static const u32 onedark[16] = { 0x282c34, 0x61afef, 0x98c379, 0x56b6c2, 0xe06c75, 0xc678dd,
+                                     0xe5c07b, 0xabb2bf, 0x5c6370, 0x82b8f8, 0xa8d68f, 0x6fc6cf,
+                                     0xf0707e, 0xd290e4, 0xf0c674, 0xffffff };
+    static const u32 catppuccin[16] = { 0x1e1e2e, 0x89b4fa, 0xa6e3a1, 0x94e2d5, 0xf38ba8, 0xcba6f7,
+                                        0xf9e2af, 0xbac2de, 0x6c7086, 0x89b4fa, 0xa6e3a1, 0x94e2d5,
+                                        0xf38ba8, 0xcba6f7, 0xf9e2af, 0xcdd6f4 };
+    static const u32 rosepine[16] = { 0x191724, 0x31748f, 0x9ccfd8, 0x9ccfd8, 0xeb6f92, 0xc4a7e7,
+                                      0xf6c177, 0x908caa, 0x6e6a86, 0x3e8fb0, 0x9ccfd8, 0x9ccfd8,
+                                      0xebbcba, 0xc4a7e7, 0xf6c177, 0xe0def4 };
+    static const u32 kanagawa[16] = { 0x1f1f28, 0x7e9cd8, 0x76946a, 0x6a9589, 0xc34043, 0x957fb8,
+                                      0xc0a36e, 0xc8c093, 0x727169, 0x7fb4ca, 0x98bb6c, 0x7aa89f,
+                                      0xe46876, 0x938aa9, 0xe6c384, 0xdcd7ba };
+    static const u32 solarized_dark[16] = { 0x002b36, 0x268bd2, 0x859900, 0x2aa198, 0xdc322f, 0xd33682,
+                                            0xb58900, 0x93a1a1, 0x586e75, 0x4aa3df, 0xa3b800, 0x3fbfb0,
+                                            0xe05a3a, 0xe05aa0, 0xd4a017, 0xfdf6e3 };
+    static const u32 solarized_light[16] = { 0xfdf6e3, 0x268bd2, 0x859900, 0x2aa198, 0xdc322f, 0xd33682,
+                                             0xb58900, 0x657b83, 0x93a1a1, 0x1f6fa8, 0x6b7d00, 0x1f8f88,
+                                             0xc22620, 0xb0266c, 0x9a7300, 0x073642 };
     static const u32 ocean[16] = { 0x0b1220, 0x12395a, 0x1f6f8b, 0x2aa198, 0xd95f59, 0x9b6b9e,
                                    0xc9a227, 0xe8edf2, 0x405064, 0x4aa3df, 0x54d6a0, 0x63d9d0,
                                    0xff8278, 0xd8a8ef, 0xffd166, 0xffffff };
@@ -201,16 +230,22 @@ void framebuffer_theme(u32 theme) {
     static const u32 sakura[16] = { 0x1b1420, 0x54304f, 0x89506e, 0xc2799c, 0xd95d78, 0xa77bbd,
                                     0xd0a05e, 0xf6e6ed, 0x594457, 0xc078a5, 0xf096b7, 0xedafd0,
                                     0xff8d9d, 0xd6b1ed, 0xffd47c, 0xfff5fb };
-    /* Minimal grayscale: no hue, dark background, clean ramp. Default theme. */
     static const u32 mono[16] = { 0x0a0a0a, 0x262626, 0x3c3c3c, 0x545454, 0x6e6e6e, 0x8a8a8a,
                                   0xa8a8a8, 0xc8c8c8, 0x4a4a4a, 0x9a9a9a, 0xb4b4b4, 0xc4c4c4,
                                   0xd8d8d8, 0xe6e6e6, 0xf2f2f2, 0xffffff };
-    const u32* source = theme == 1 ? ocean
-        : theme == 2               ? amber
-        : theme == 3               ? forest
-        : theme == 4               ? sakura
-        : theme == 5               ? mono
-                                   : colors;
+    const u32* source = theme == 1 ? gruvbox
+        : theme == 2               ? onedark
+        : theme == 3               ? catppuccin
+        : theme == 4               ? rosepine
+        : theme == 5               ? kanagawa
+        : theme == 6               ? solarized_dark
+        : theme == 7               ? solarized_light
+        : theme == 8               ? ocean
+        : theme == 9               ? amber
+        : theme == 10              ? forest
+        : theme == 11              ? sakura
+        : theme == 12              ? mono
+                                   : classic;
     for (u32 i = 0; i < 16; ++i) {
         theme_colors[i] = source[i];
     }
@@ -349,7 +384,7 @@ void framebuffer_init(void) {
         info.address = bar & ~15u;
         info.bpp = 32;
         info.available = 1;
-        framebuffer_theme(5);
+        framebuffer_theme(0);
         framebuffer_mode(mode_index);
         return;
     }
@@ -507,10 +542,12 @@ void framebuffer_chrome(int russian, int scrolled) {
     last_generation = generation;
     last_second = seconds;
 
-    /* Top bar: title on the left, fixed video mode on the right. */
-    framebuffer_rect(0, 0, info.width, 44, 0x202733);
+    /* Top bar: title on the left, fixed video mode on the right. The chrome
+     * follows the active palette instead of hard-coded navy, so light themes
+     * stay legible and dark themes keep their own tint. */
+    framebuffer_rect(0, 0, info.width, 44, theme_colors[0]);
     framebuffer_rect(32, 42, info.width - 64, 2, theme_colors[6]);
-    label(32, 12, "KintsugiOS / Keramika", theme_colors[14]);
+    label(32, 12, "KintsugiOS / Keramika", theme_colors[15]);
     char text[64];
     snprintf(text, sizeof(text), "%ux%u | ring3", info.width, info.height);
     label_right(info.width - 32, 12, text, theme_colors[7]);
@@ -521,7 +558,7 @@ void framebuffer_chrome(int russian, int scrolled) {
     u32 bottom = info.height - 44;
     u32 clock_right = info.width - 32;
     u32 lang_right = clock_right - 112; /* separator + clock width */
-    framebuffer_rect(0, bottom, info.width, 44, 0x202733);
+    framebuffer_rect(0, bottom, info.width, 44, theme_colors[0]);
     framebuffer_rect(32, bottom + 2, info.width - 64, 2, theme_colors[6]);
 
     snprintf(
@@ -532,10 +569,10 @@ void framebuffer_chrome(int russian, int scrolled) {
         scrolled ? "SCROLL" : "READY");
     label_clipped(32, bottom + 12, text, (lang_right - 56) - 40, theme_colors[7]);
 
-    framebuffer_rect(lang_right - 56, bottom + 9, 2, 26, 0x3d4756);
-    framebuffer_rect(lang_right - 48, bottom + 8, 46, 28, 0x2c3542);
-    label(lang_right - 36, bottom + 12, russian ? "RU" : "EN", theme_colors[14]);
-    framebuffer_rect(clock_right - 108, bottom + 9, 2, 26, 0x3d4756);
+    framebuffer_rect(lang_right - 56, bottom + 9, 2, 26, theme_colors[8]);
+    framebuffer_rect(lang_right - 48, bottom + 8, 46, 28, theme_colors[8]);
+    label(lang_right - 36, bottom + 12, russian ? "RU" : "EN", theme_colors[15]);
+    framebuffer_rect(clock_right - 108, bottom + 9, 2, 26, theme_colors[8]);
 
     char clock[9];
     format_clock(clock, seconds);

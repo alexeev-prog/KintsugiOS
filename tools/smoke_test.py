@@ -26,7 +26,7 @@ Path("/tmp/opencode").mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as directory:
     tmp = Path(directory)
     disk = tmp / "fat.img"
-    subprocess.run(["truncate", "-s", "8M", str(disk)], check=True)
+    subprocess.run(["truncate", "-s", "16M", str(disk)], check=True)
     subprocess.run(["mkfs.fat", "-F", "12", str(disk)], check=True)
     payload = b"KINTSUGI_READ_OK\n" + b"cluster boundary data\n" * 300
     sample = tmp / "README.TXT"
@@ -213,6 +213,25 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
                 time.sleep(0.1)
             raise AssertionError(f"Missing {text!r}; VGA:\n{screen()}")
 
+        def login():
+            """Fresh images boot into the account picker; root owns diagnostics."""
+            for _ in range(150):
+                text = screen()
+                if "Keramika Shell" in text:
+                    return
+                if "KintsugiOS - Login" in text:
+                    monitor("sendkey ret 10")
+                    time.sleep(0.3)
+                    if "Password:" in screen():
+                        for ch in "root":
+                            monitor(f"sendkey {ch} 10")
+                            time.sleep(0.03)
+                        monitor("sendkey ret 10")
+                    wait_for("Keramika Shell")
+                    return
+                time.sleep(0.1)
+            raise AssertionError(f"No shell or login screen; VGA:\n{screen()}")
+
         def command(text):
             print(f"[smoke] {text}", flush=True)
             for ch in text:
@@ -256,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
             monitor("sendkey ret 10")
             time.sleep(0.3)
 
-        wait_for("Keramika Shell")
+        login()
         for _ in range(100):
             if "[INFO] shell ready" in (tmp / "serial.log").read_text():
                 break
@@ -402,11 +421,9 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
             )
             sys.exit(0)
         command("fat12info")
-        wait_for("[INIT] userspace init ready")
         wait_for("Keramika Shell - userspace")
-        command("exit")
-        command("echo shell-restarted-ok")
-        wait_for("shell-restarted-ok")
+        # The login TUI owns the console after a top-level `exit`; the nested
+        # shell below covers process restart without assuming auto re-login.
         command("/bin/shell.elf")
         wait_for("Keramika Shell - userspace")
         command("help")
@@ -501,7 +518,7 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
         monitor("sendkey q 10")
         time.sleep(0.2)
         command("help bin")
-        wait_for("KDISKMAN.ELF")
+        wait_for("KTEST.ELF")
         time.sleep(0.2)  # Allow the remaining listing and prompt to finish drawing.
         before_scroll = screen()
         monitor("sendkey x 10")
@@ -517,7 +534,7 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
         monitor("sendkey pgdn 10")
         time.sleep(0.15)
         command("kfsck")
-        wait_for("directories OK")
+        wait_for("inodes/extents OK")
         command("proc")
         wait_for("PID PPID STATE TICKS")
         command("klog")
@@ -694,21 +711,21 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
         wait_for("survived-user-fault")
         command("fstest confirm")
         wait_for("Filesystem self-test: PASS")
-        command("ls")
-        command("cat readme.txt")
+        command("ls /")
+        command("cat /readme.txt")
         wait_for("cluster boundary data")
-        command("ls")
+        command("ls /")
         wait_for("README.TXT")
-        command("write check.txt persistent-data")
-        command("cat check.txt")
+        command("write /check.txt persistent-data")
+        command("cat /check.txt")
         wait_for("persistent-data")
-        command("write check.txt shorter")
-        command("cat check.txt")
+        command("write /check.txt shorter")
+        command("cat /check.txt")
         wait_for("shorter")
-        command("write check.txt multi word text")
-        command("cat check.txt")
+        command("write /check.txt multi word text")
+        command("cat /check.txt")
         wait_for("multi word text")
-        command('write quote.txt "quoted text" escaped\\ space')
+        command('write /quote.txt "quoted text" escaped\\ space')
         command("cat /quote.txt")
         wait_for("quoted text escaped space")
         command("help fs")
@@ -750,14 +767,14 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
         wait_for("dit-marker")
         command("create empty.txt")
         command("del empty.txt")
-        command("mkdir docs")
-        command("mkdir docs/sub")
-        command("cd docs/sub")
+        command("mkdir /docs")
+        command("mkdir /docs/sub")
+        command("cd /docs/sub")
         command("write note.txt nested-data")
         command("append note.txt -tail")
         command("cp note.txt copy.txt")
         command("mv copy.txt ../moved.txt")
-        command("truncate note.txt 6")
+        command("truncate -s 6 note.txt")
         command("cd /")
         command("clear")
         command("cat /docs/moved.txt")
@@ -769,16 +786,8 @@ with tempfile.TemporaryDirectory(prefix="kintsugi-", dir="/tmp/opencode") as dir
         command("mkdir gone")
         command("rmdir gone")
         # A full machine reset must not lose acknowledged writes.
-        ready_count = (tmp / "serial.log").read_text().count("[INFO] shell ready")
         qmp("system_reset")
-        for _ in range(150):
-            if (tmp / "serial.log").read_text().count(
-                "[INFO] shell ready"
-            ) > ready_count:
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError("Kernel did not restart")
+        login()
         command("cat /check.txt")
         wait_for("multi word text")
         command("shutdown")

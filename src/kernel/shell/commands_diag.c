@@ -21,6 +21,19 @@ static int meminfo(int argc, char** argv) {
     return SHELL_OK;
 }
 
+static int heapdebug(int argc, char** argv) {
+    if (argc == 1) {
+        printf("heap validation: %s\n", heap_debug_enabled() ? "on" : "off");
+        return SHELL_OK;
+    }
+    if (argc != 2 || (strcmp(argv[1], "on") && strcmp(argv[1], "off"))) {
+        return SHELL_USAGE;
+    }
+    heap_debug(!strcmp(argv[1], "on"));
+    printf("heap validation: %s\n", heap_debug_enabled() ? "on" : "off");
+    return SHELL_OK;
+}
+
 static int memmap(int argc, char** argv) {
     UNUSED(argv);
     if (argc != 1) {
@@ -170,6 +183,7 @@ static int exception_test(int argc, char** argv) {
 const shell_command_t shell_diag_commands[] = {
     { "memtest", "memory", "memtest", "Test PMM, VMM and growing heap", memtest },
     { "meminfo", "memory", "meminfo", "Physical pages, paging and heap statistics", meminfo },
+    { "heapdebug", "memory", "heapdebug [on|off]", "Toggle heap header validation", heapdebug },
     { "memmap", "memory", "memmap", "BIOS E820 physical memory map", memmap },
     { "info", "diag", "info", "System information", info },
     { "memdump", "memory", "memdump", "Inspect heap", memory },

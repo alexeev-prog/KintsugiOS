@@ -27,6 +27,7 @@ u32 framebuffer_mode_index(void);
 void framebuffer_mouse_hide(void);
 void framebuffer_mouse_show(void);
 void framebuffer_theme(u32 theme);
+u32 framebuffer_theme_count(void);
 void framebuffer_scale(u32 scale);
 void framebuffer_font(u32 font);
 void framebuffer_font_size(u32 size);

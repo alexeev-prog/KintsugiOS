@@ -2,9 +2,9 @@
 #define USER_AUTH_H
 #include "../kklibc/ctypes.h"
 
-/* KFS3 account database. Records live in /etc/PASSWD and /etc/SHADOW so the
+/* KFS3 account database. Records live in /etc/passwd and /etc/shadow so the
  * user namespace follows the "everything is a file" rule. Passwords are never
- * stored in clear text: an iterated salted FNV-1a digest is kept in SHADOW. */
+ * stored in clear text: an iterated salted FNV-1a digest is kept in shadow. */
 #define AUTH_MAX 8
 #define AUTH_NAME_MAX 32
 #define AUTH_HOME_MAX 64

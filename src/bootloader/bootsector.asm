@@ -18,8 +18,6 @@ boot:
     mov byte [0x4f00], 3 ; Successful loader handoff for the kernel journal.
     call switch_to_pm
     jmp $
-%include "src/bootloader/puts_chars.asm"
-%include "src/bootloader/puts_hex.asm"
 %include "src/bootloader/diskload.asm"
 %include "src/bootloader/switch_to32.asm"
 %include "src/bootloader/gdt.asm"

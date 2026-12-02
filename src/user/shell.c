@@ -5,6 +5,7 @@
 #include "shellabi.h"
 
 static char line[256], history[16][256], draft[256];
+static char previous_dir[256];
 static unsigned length, cursor, rendered, histories, position;
 static int status;
 static char prompt_mark = '$';
@@ -21,8 +22,8 @@ static unsigned current_uid(void) {
 static const char* current_user(void) {
     static char name[32];
     name[0] = 0;
-    if (syscall(KOS_SYS_GETUSER, (u32)name, sizeof(name), 0, 0)) {
-        copy(name, "user");
+    if (syscall(KOS_SYS_GETUSER, (u32)name, sizeof(name), 0, 0) || !name[0]) {
+        copy(name, current_uid() == 0 ? "root" : "user");
     }
     return name;
 }
@@ -828,6 +829,23 @@ static int execute_inner(char* text, command_frame* frame) {
             }
             return 0;
         }
+        if (equal(argv[0], "tui2kgs")) {
+            if (argc != 2) {
+                print("usage: tui2kgs <app>   e.g. tui2kgs kc\n");
+                return 2;
+            }
+            int fd = open("/tmp/TUI2KGS.REQ", KOS_O_WRITE | KOS_O_CREATE | KOS_O_TRUNC);
+            if (fd < 0) {
+                print("tui2kgs: cannot write request\n");
+                return 1;
+            }
+            write_all(fd, argv[1], len(argv[1]));
+            close(fd);
+            print("tui2kgs: opening ");
+            print(argv[1]);
+            print(" in KGS\n");
+            return 0;
+        }
         if (equal(argv[0], "true")) {
             return 0;
         }
@@ -927,12 +945,15 @@ static int execute_inner(char* text, command_frame* frame) {
                 print("Identity: whoami id sugo [shell|<command>]\n");
                 print("Users:   useradd userpswd rootpswd userchange (root)\n");
                 print("Files:   ls cat write read mkdir rm copy move\n");
-                print("Tools:   tree find grep tail wc sort kfck proc posixinfo kill df du\n");
+                print(
+                    "Tools:   tree find grep tail wc sort kfck proc pstree sysreport uptime free posixinfo "
+                    "kill df du\n");
                 print("Coreutils: basename dirname printf date uname sleep touch head seq\n");
                 print("           printenv cut tr nl rev tac uniq tee yes expr factor\n");
                 print("           cksum od strings cmp realpath truncate mktemp df du\n");
                 print("Perms:   chmod <mode> <path>  chown <user|uid> <path>\n");
                 print("Apps:    ktui kiwi kc kuned kced pciget kcsv kservices ksersys klisten kfetch\n");
+                print("Debug:   ktest kdbg klogview kdoom (self-test, debug console, journal, Doom)\n");
                 print("         gui | kgui - pixel window manager (Win95 style)\n");
                 print("         krrawl kcalc kman kset kpaint kinfo kterm ktmux\n");
                 print("         kcc [FILE.C] - C compiler; kasm [FILE.ASM] - assembler\n");
@@ -979,9 +1000,57 @@ static int execute_inner(char* text, command_frame* frame) {
         if (equal(argv[0], "unset")) {
             return argc == 2 ? (unsetenv(argv[1]) ? 1 : 0) : 2;
         }
-        if (equal(argv[0], "cd") && argc == 1) {
-            const char* home = getenv("HOME");
-            return syscall(11, (u32)(home ? home : "/"), 3, 0, 0) ? 1 : 0;
+        if (equal(argv[0], "cd")) {
+            /* `cd` is a shell builtin, not an external program: without this
+             * branch "cd /tmp" fell through to a /bin/cd lookup and failed. */
+            if (argc > 2) {
+                return 2;
+            }
+            const char* target = argc == 2 ? argv[1] : 0;
+            if (!target) {
+                const char* home = getenv("HOME");
+                target = home ? home : "/";
+            }
+            if (equal(target, "-")) {
+                if (!previous_dir[0]) {
+                    print("cd: no previous directory\n");
+                    return 1;
+                }
+                target = previous_dir;
+            }
+            char now[256];
+            int have_now = !syscall(4, (u32)now, sizeof(now), 0, 0);
+            int changed = syscall(11, (u32)target, 3, 0, 0);
+            if (changed) {
+                print("cd: ");
+                print(target);
+                print(": ");
+                print(kos_error(changed));
+                print("\n");
+                return 1;
+            }
+            if (have_now) {
+                copy(previous_dir, now);
+            }
+            return 0;
+        }
+        if (equal(argv[0], "pwd")) {
+            char cwd[256];
+            if (syscall(4, (u32)cwd, sizeof(cwd), 0, 0)) {
+                return 1;
+            }
+            print(cwd);
+            print("\n");
+            return 0;
+        }
+        if (equal(argv[0], "history")) {
+            for (unsigned i = 0; i < histories; ++i) {
+                number(i + 1);
+                print("  ");
+                print(history[i]);
+                print("\n");
+            }
+            return 0;
         }
         if (equal(argv[0], "whoami")) {
             print(current_user());
@@ -1213,19 +1282,22 @@ int main(int argc, char** argv) {
     prompt_mark = uid == 0 ? '#' : '$';
     char account[32];
     account[0] = 0;
-    if (syscall(KOS_SYS_GETUSER, (u32)account, sizeof(account), 0, 0)) {
+    if (syscall(KOS_SYS_GETUSER, (u32)account, sizeof(account), 0, 0) || !account[0]) {
         copy(account, uid ? "user" : "root");
     }
+    /* The kernel identity is authoritative. Do not inherit a stale USER or
+     * HOME from the parent shell: a nested shell started by another account
+     * must keep that account's prompt and home directory. */
+    setenv("USER", account);
+    setenv("LOGNAME", account);
     if (uid == 0) {
-        setenv("USER", "root");
-        setenv("LOGNAME", "root");
         setenv("HOME", "/root");
-    } else if (!getenv("USER")) {
-        setenv("USER", account);
-        setenv("LOGNAME", account);
-    }
-    if (!getenv("HOME")) {
-        setenv("HOME", uid ? "/home/user" : "/root");
+    } else if (strcmp(account, "user")) {
+        char home[64];
+        snprintf(home, sizeof(home), "/home/%s", account);
+        setenv("HOME", home);
+    } else if (!getenv("HOME") || !getenv("HOME")[0]) {
+        setenv("HOME", "/home/user");
     }
     if (!getenv("TERM")) {
         setenv("TERM", "kintsugi");

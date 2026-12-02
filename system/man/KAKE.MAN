@@ -1,0 +1,40 @@
+  KAKE(1)                       KintsugiOS                       KAKE(1)
+
+NAME
+    kake - small make-compatible build tool
+
+SYNOPSIS
+    kake [-f KAKEFILE] [-n] [goal ...]
+
+DESCRIPTION
+    KAKE reads Kakefile (or Makefile), builds the requested goals, and runs
+    tab-indented recipes through SHELL.ELF. Explicit rules, prerequisites,
+    .PHONY, simple variables and recursive includes are supported.
+
+SYNTAX
+    Variables     NAME = value / NAME += value / NAME ?= value
+    Expansion     $(NAME), ${NAME}, $@, $<, $^, $*
+    Rules         target: prerequisite ...
+    Recipes       a tab-indented command after a rule
+    Phony         .PHONY: clean
+    Includes      include other.inc
+
+OPTIONS
+    -f FILE       read FILE instead of Kakefile
+    -n            print recipes without executing them
+    goal ...      build the named goals; default is the first rule
+
+EXAMPLE
+    include config.inc
+
+    all: hello
+
+    hello:
+        echo "$(MESSAGE)"
+
+LIMITATIONS
+    Pattern rules, make functions and parallel jobs (-j) are not implemented.
+    A missing include is reported but does not abort the remaining parse.
+
+SEE ALSO
+    kcc(1), kasm(1), docs/KCC_RU.md

@@ -132,7 +132,7 @@ static __attribute__((unused)) int ask_password(const char* label, char* out, u3
 
 static __attribute__((unused)) int account_exists(const char* name) {
     char data[1024];
-    int n = syscall(2, (u32) "/etc/PASSWD", 0, (u32)data, sizeof(data) - 1);
+    int n = syscall(2, (u32) "/etc/passwd", 0, (u32)data, sizeof(data) - 1);
     if (n <= 0) {
         return 0;
     }
@@ -280,7 +280,7 @@ static __attribute__((unused)) int tool_userchange(int argc, char** argv) {
         print("userchange: no such user\n");
         return 1;
     }
-    if (syscall(10, (u32) "/etc/LASTUSER", (u32)name, text_length(name), 0)) {
+    if (syscall(10, (u32) "/etc/lastuser", (u32)name, text_length(name), 0)) {
         print("userchange: cannot store the login preference\n");
         return 1;
     }

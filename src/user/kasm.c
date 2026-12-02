@@ -99,6 +99,11 @@ static int reg32(const char* name) {
     return -1;
 }
 
+static int is_identifier(const char* token) {
+    char c = token[0];
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.';
+}
+
 static int parse_number(const char* token) {
     if (token[0] == '\'' && token[1]) {
         char c = token[1];
@@ -222,6 +227,9 @@ static void emit_modrm_reg(int src, int dst, u8 opcode) {
 
 /* Parse one instruction. Tokens are separated by spaces/commas. */
 static void assemble_line(char* line) {
+    while (*line == ' ' || *line == '\t') {
+        ++line;
+    }
     char* colon = line;
     while (*colon && *colon != ':' && *colon != ';' && *colon != ' ') {
         ++colon;
@@ -327,16 +335,20 @@ static void assemble_line(char* line) {
         return;
     }
     if (same(mnemonic, "dw") && count > 1) {
-        u32 value = (u32)parse_number(tokens[1]);
-        emit((u8)value);
-        emit((u8)(value >> 8));
+        for (int i = 1; i < count; ++i) {
+            u32 value = (u32)parse_number(tokens[i]);
+            emit((u8)value);
+            emit((u8)(value >> 8));
+        }
         return;
     }
     if (same(mnemonic, "dd") && count > 1) {
-        if (find_symbol(tokens[1]) >= 0) {
-            emit_reference(tokens[1], 0);
-        } else {
-            emit32((u32)parse_number(tokens[1]));
+        for (int i = 1; i < count; ++i) {
+            if (is_identifier(tokens[i])) {
+                emit_reference(tokens[i], 0);
+            } else {
+                emit32((u32)parse_number(tokens[i]));
+            }
         }
         return;
     }
@@ -468,7 +480,7 @@ static void assemble_line(char* line) {
             emit(immop);
             emit((u8)(0xc0 | dst));
         }
-        if (find_symbol(tokens[2]) >= 0) {
+        if (is_identifier(tokens[2])) {
             emit_reference(tokens[2], 0);
         } else {
             emit32((u32)parse_number(tokens[2]));

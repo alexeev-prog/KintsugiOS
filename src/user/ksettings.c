@@ -9,10 +9,23 @@ typedef struct {
 static const char* modes[] = { "1024 x 768 - compact", "1280 x 800 - default", "1440 x 900 - large",
                                "1600 x 900 - wide",    "1680 x 1050 - HD+",    "1920 x 1080 - Full HD",
                                "1920 x 1200 - WUXGA" };
-/* Indices must match framebuffer_theme(): 0 Classic, 1 Ocean, 2 Amber,
- * 3 Forest, 4 Sakura, 5 Mono (default). */
-static const char* themes[] = { "Classic", "Ocean", "Amber",  "Forest", "Sakura", "Mono (dark minimal)",
-                                "Light",   "Dark",  "Borland" };
+/* Indices must match framebuffer_theme(): 0 Classic (default, multicolour),
+ * 1 Gruvbox, 2 One Dark, 3 Catppuccin, 4 Rose Pine, 5 Kanagawa,
+ * 6 Solarized Dark, 7 Solarized Light, 8 Ocean, 9 Amber, 10 Forest,
+ * 11 Sakura, 12 Mono. */
+static const char* themes[] = { "Classic (multicolour)",
+                                "Gruvbox dark",
+                                "One Dark",
+                                "Catppuccin Mocha",
+                                "Rose Pine",
+                                "Kanagawa",
+                                "Solarized Dark",
+                                "Solarized Light",
+                                "Ocean",
+                                "Amber",
+                                "Forest",
+                                "Sakura",
+                                "Mono (dark minimal)" };
 static const char* fonts[] = { "Classic", "Thin compact", "Bold terminal" };
 static const char* scales[] = { "Small cells", "Normal cells", "Large cells" };
 static const char* font_sizes[] = { "75% compact", "100% normal", "125% large", "150% extra large" };
@@ -52,7 +65,7 @@ int main(int argc, char** argv) {
         tui_text(31, 6, "Resolution:", TUI_STATUS);
         tui_textn(44, 6, modes[selected_mode], 32, TUI_NUMBER);
         tui_text(31, 7, "Framebuffer:", TUI_STATUS);
-        tui_textn(44, 7, themes[theme < 9 ? theme : 0], 32, TUI_NUMBER);
+        tui_textn(44, 7, themes[theme < KOS_FRAMEBUFFER_THEMES ? theme : 0], 32, TUI_NUMBER);
         tui_text(31, 8, "Font:", TUI_STATUS);
         tui_textn(44, 8, fonts[font], 32, TUI_NUMBER);
         tui_text(31, 9, "Cells:", TUI_STATUS);

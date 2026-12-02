@@ -27,175 +27,188 @@ gui_theme_t gui_theme = { "Aqua",
                           GFX_RGB(214, 63, 54),
                           0,
                           1,
-                          1 };
+                          1,
+                          0,
+                          0 };
 
 static const gui_theme_t themes[GUI_THEME_COUNT] = {
     { "Classic",
      GFX_RGB(192, 192, 192),
-     GFX_RGB(96, 96, 96),
+     GFX_RGB(96,  96,  96),
      GFX_RGB(224, 224, 224),
-     GFX_RGB(0, 0, 128),
+     GFX_RGB(0,   0,   128),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(0, 0, 0),
-     GFX_RGB(0, 0, 160),
-     GFX_RGB(0, 128, 128),
-     GFX_RGB(0, 0, 128),
-     GFX_RGB(40, 160, 40),
-     GFX_RGB(180, 60, 60),
-     GFX_RGB(160, 60, 60),
+     GFX_RGB(0,   0,   0),
+     GFX_RGB(0,   0,   160),
+     GFX_RGB(0,   128, 128),
+     GFX_RGB(0,   0,   128),
+     GFX_RGB(40,  160, 40),
+     GFX_RGB(180, 60,  60),
+     GFX_RGB(160, 60,  60),
+     0, 0,
      0, 0,
      0 },
     { "NeXTSTEP",
      GFX_RGB(206, 206, 206),
-     GFX_RGB(72, 76, 84),
+     GFX_RGB(72,  76,  84),
      GFX_RGB(250, 250, 250),
-     GFX_RGB(32, 38, 48),
+     GFX_RGB(32,  38,  48),
      GFX_RGB(245, 245, 235),
-     GFX_RGB(20, 24, 32),
-     GFX_RGB(40, 90, 200),
-     GFX_RGB(32, 38, 48),
-     GFX_RGB(30, 80, 180),
-     GFX_RGB(60, 190, 110),
-     GFX_RGB(230, 90, 70),
+     GFX_RGB(20,  24,  32),
+     GFX_RGB(40,  90,  200),
+     GFX_RGB(32,  38,  48),
+     GFX_RGB(30,  80,  180),
+     GFX_RGB(60,  190, 110),
+     GFX_RGB(230, 90,  70),
      GFX_RGB(210, 150, 50),
      1, 1,
+     0, 0,
      0 },
     { "Millennium",
      GFX_RGB(212, 208, 200),
-     GFX_RGB(90, 90, 90),
+     GFX_RGB(90,  90,  90),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(10, 36, 106),
+     GFX_RGB(10,  36,  106),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(0, 0, 0),
-     GFX_RGB(49, 106, 197),
-     GFX_RGB(58, 110, 165),
-     GFX_RGB(10, 36, 106),
-     GFX_RGB(48, 140, 64),
-     GFX_RGB(170, 50, 50),
+     GFX_RGB(0,   0,   0),
+     GFX_RGB(49,  106, 197),
+     GFX_RGB(58,  110, 165),
+     GFX_RGB(10,  36,  106),
+     GFX_RGB(48,  140, 64),
+     GFX_RGB(170, 50,  50),
      GFX_RGB(150, 110, 40),
+     0, 0,
      0, 0,
      0 },
     { "Humanity",
      GFX_RGB(242, 241, 239),
      GFX_RGB(130, 126, 120),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(92, 74, 61),
-     GFX_RGB(60, 48, 40),
-     GFX_RGB(45, 40, 36),
-     GFX_RGB(221, 72, 20),
-     GFX_RGB(122, 59, 46),
-     GFX_RGB(221, 72, 20),
-     GFX_RGB(78, 140, 60),
-     GFX_RGB(190, 60, 55),
+     GFX_RGB(92,  74,  61),
+     GFX_RGB(60,  48,  40),
+     GFX_RGB(45,  40,  36),
+     GFX_RGB(221, 72,  20),
+     GFX_RGB(122, 59,  46),
+     GFX_RGB(221, 72,  20),
+     GFX_RGB(78,  140, 60),
+     GFX_RGB(190, 60,  55),
      GFX_RGB(180, 120, 40),
      0, 1,
+     0, 0,
      0 },
     { "Fruit",
      GFX_RGB(245, 240, 225),
      GFX_RGB(120, 116, 104),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(48, 52, 58),
-     GFX_RGB(40, 40, 40),
-     GFX_RGB(32, 32, 32),
-     GFX_RGB(74, 144, 217),
+     GFX_RGB(48,  52,  58),
+     GFX_RGB(40,  40,  40),
+     GFX_RGB(32,  32,  32),
+     GFX_RGB(74,  144, 217),
      GFX_RGB(120, 160, 190),
-     GFX_RGB(74, 144, 217),
-     GFX_RGB(80, 170, 90),
-     GFX_RGB(210, 80, 80),
+     GFX_RGB(74,  144, 217),
+     GFX_RGB(80,  170, 90),
+     GFX_RGB(210, 80,  80),
      GFX_RGB(210, 170, 70),
      1, 1,
+     0, 0,
      0 },
     { "Graphite",
-     GFX_RGB(72, 76, 82),
-     GFX_RGB(32, 34, 38),
+     GFX_RGB(72,  76,  82),
+     GFX_RGB(32,  34,  38),
      GFX_RGB(110, 116, 124),
-     GFX_RGB(24, 26, 30),
+     GFX_RGB(24,  26,  30),
      GFX_RGB(230, 232, 236),
      GFX_RGB(222, 226, 232),
      GFX_RGB(150, 170, 200),
-     GFX_RGB(34, 38, 44),
-     GFX_RGB(90, 130, 190),
-     GFX_RGB(90, 180, 120),
+     GFX_RGB(34,  38,  44),
+     GFX_RGB(90,  130, 190),
+     GFX_RGB(90,  180, 120),
      GFX_RGB(220, 100, 90),
      GFX_RGB(210, 170, 80),
      1, 0,
+     0, 0,
      0 },
     { "Ocean",
      GFX_RGB(214, 232, 238),
-     GFX_RGB(70, 110, 130),
+     GFX_RGB(70,  110, 130),
      GFX_RGB(250, 252, 255),
-     GFX_RGB(12, 62, 92),
+     GFX_RGB(12,  62,  92),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(10, 40, 60),
-     GFX_RGB(28, 130, 170),
-     GFX_RGB(20, 90, 130),
-     GFX_RGB(28, 130, 170),
-     GFX_RGB(60, 170, 140),
-     GFX_RGB(200, 80, 70),
+     GFX_RGB(10,  40,  60),
+     GFX_RGB(28,  130, 170),
+     GFX_RGB(20,  90,  130),
+     GFX_RGB(28,  130, 170),
+     GFX_RGB(60,  170, 140),
+     GFX_RGB(200, 80,  70),
      GFX_RGB(190, 150, 50),
      0, 1,
+     0, 0,
      0 },
     { "Solar",
      GFX_RGB(236, 228, 206),
-     GFX_RGB(110, 96, 72),
+     GFX_RGB(110, 96,  72),
      GFX_RGB(255, 248, 226),
-     GFX_RGB(80, 54, 26),
-     GFX_RGB(60, 44, 24),
-     GFX_RGB(48, 36, 20),
+     GFX_RGB(80,  54,  26),
+     GFX_RGB(60,  44,  24),
+     GFX_RGB(48,  36,  20),
      GFX_RGB(200, 120, 30),
-     GFX_RGB(120, 76, 34),
+     GFX_RGB(120, 76,  34),
      GFX_RGB(190, 110, 30),
      GFX_RGB(120, 150, 60),
-     GFX_RGB(190, 70, 50),
+     GFX_RGB(190, 70,  50),
      GFX_RGB(170, 120, 40),
      0, 1,
+     0, 0,
      0 },
     /* Light: paper-white controls, high-contrast ink for long reading. */
     { "Light",
      GFX_RGB(245, 245, 245),
      GFX_RGB(150, 150, 150),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(30, 60, 130),
+     GFX_RGB(30,  60,  130),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(20, 24, 32),
-     GFX_RGB(30, 90, 190),
+     GFX_RGB(20,  24,  32),
+     GFX_RGB(30,  90,  190),
      GFX_RGB(224, 232, 242),
-     GFX_RGB(20, 80, 180),
-     GFX_RGB(30, 140, 80),
-     GFX_RGB(200, 60, 50),
+     GFX_RGB(20,  80,  180),
+     GFX_RGB(30,  140, 80),
+     GFX_RGB(200, 60,  50),
      GFX_RGB(180, 130, 40),
+     0, 0,
      0, 0,
      0 },
     /* Dark: neutral graphite with cool accents (IDE-friendly). */
     { "Dark",
-     GFX_RGB(44, 46, 52),
-     GFX_RGB(20, 22, 26),
-     GFX_RGB(70, 74, 82),
-     GFX_RGB(28, 30, 36),
+     GFX_RGB(44,  46,  52),
+     GFX_RGB(20,  22,  26),
+     GFX_RGB(70,  74,  82),
+     GFX_RGB(28,  30,  36),
      GFX_RGB(228, 232, 238),
      GFX_RGB(224, 228, 234),
-     GFX_RGB(80, 140, 220),
-     GFX_RGB(24, 26, 30),
-     GFX_RGB(60, 120, 200),
-     GFX_RGB(80, 180, 130),
-     GFX_RGB(210, 90, 80),
+     GFX_RGB(80,  140, 220),
+     GFX_RGB(24,  26,  30),
+     GFX_RGB(60,  120, 200),
+     GFX_RGB(80,  180, 130),
+     GFX_RGB(210, 90,  80),
      GFX_RGB(200, 160, 70),
      1, 0,
+     0, 0,
      0 },
     /* Borland: classic blue IDE - cyan face, navy title, bright ink. */
     { "Borland",
      GFX_RGB(192, 208, 208),
-     GFX_RGB(96, 112, 112),
+     GFX_RGB(96,  112, 112),
      GFX_RGB(224, 240, 240),
-     GFX_RGB(0, 0, 128),
+     GFX_RGB(0,   0,   128),
      GFX_RGB(255, 255, 255),
-     GFX_RGB(0, 32, 96),
-     GFX_RGB(0, 96, 176),
-     GFX_RGB(0, 80, 128),
-     GFX_RGB(0, 64, 160),
-     GFX_RGB(32, 144, 96),
-     GFX_RGB(176, 48, 48),
+     GFX_RGB(0,   32,  96),
+     GFX_RGB(0,   96,  176),
+     GFX_RGB(0,   80,  128),
+     GFX_RGB(0,   64,  160),
+     GFX_RGB(32,  144, 96),
+     GFX_RGB(176, 48,  48),
      GFX_RGB(176, 128, 32),
+     0, 0,
      0, 0,
      0 },
     /* Aqua: Mac OS X 10.1-10.5 - pearl chrome, pinstripes, gumdrop controls,
@@ -205,16 +218,17 @@ static const gui_theme_t themes[GUI_THEME_COUNT] = {
      GFX_RGB(150, 154, 160),
      GFX_RGB(255, 255, 255),
      GFX_RGB(112, 116, 122),
-     GFX_RGB(24, 24, 26),
-     GFX_RGB(26, 26, 28),
-     GFX_RGB(44, 113, 214),
-     GFX_RGB(58, 96, 140),
-     GFX_RGB(59, 124, 216),
-     GFX_RGB(47, 168, 79),
+     GFX_RGB(24,  24,  26),
+     GFX_RGB(26,  26,  28),
+     GFX_RGB(44,  113, 214),
+     GFX_RGB(58,  96,  140),
+     GFX_RGB(59,  124, 216),
+     GFX_RGB(47,  168, 79),
      GFX_RGB(224, 138, 32),
-     GFX_RGB(214, 63, 54),
+     GFX_RGB(214, 63,  54),
      0, 1,
-     1 },
+     1, 1,
+     0 },
     /* Graphite Aqua: the same chrome, desaturated - the "Graphite
      * Appearance" that shipped with Mac OS X for colour-critical work. */
     { "Graphite Aqua",
@@ -222,16 +236,17 @@ static const gui_theme_t themes[GUI_THEME_COUNT] = {
      GFX_RGB(138, 142, 148),
      GFX_RGB(252, 252, 252),
      GFX_RGB(104, 108, 114),
-     GFX_RGB(26, 26, 28),
-     GFX_RGB(26, 26, 28),
+     GFX_RGB(26,  26,  28),
+     GFX_RGB(26,  26,  28),
      GFX_RGB(112, 118, 126),
-     GFX_RGB(72, 76, 82),
+     GFX_RGB(72,  76,  82),
      GFX_RGB(108, 114, 122),
-     GFX_RGB(84, 154, 98),
+     GFX_RGB(84,  154, 98),
      GFX_RGB(190, 150, 70),
-     GFX_RGB(178, 92, 86),
+     GFX_RGB(178, 92,  86),
      0, 1,
-     1 },
+     0, 1,
+     0 },
     /* Snow Leo: Mac OS X 10.6 chrome - neutral pearl body, blue Aqua accent,
      * glass traffic lights, blue scroll bars with arrows, 3D Dock shelf. */
     { "Snow Leo",
@@ -239,32 +254,52 @@ static const gui_theme_t themes[GUI_THEME_COUNT] = {
      GFX_RGB(152, 154, 158),
      GFX_RGB(255, 255, 255),
      GFX_RGB(108, 112, 118),
-     GFX_RGB(18, 18, 20),
-     GFX_RGB(20, 20, 22),
-     GFX_RGB(51, 117, 215),
-     GFX_RGB(38, 48, 62),
-     GFX_RGB(52, 118, 214),
-     GFX_RGB(62, 170, 92),
+     GFX_RGB(18,  18,  20),
+     GFX_RGB(20,  20,  22),
+     GFX_RGB(51,  117, 215),
+     GFX_RGB(38,  48,  62),
+     GFX_RGB(52,  118, 214),
+     GFX_RGB(62,  170, 92),
      GFX_RGB(232, 150, 42),
-     GFX_RGB(208, 64, 58),
+     GFX_RGB(208, 64,  58),
      0, 1,
-     1, 1 },
+     1, 1,
+     0 },
     /* Lion: Mac OS X 10.7 - cooler pearl chrome, one brighter blue accent. */
     { "Lion",
      GFX_RGB(233, 233, 234),
      GFX_RGB(150, 152, 156),
      GFX_RGB(255, 255, 255),
      GFX_RGB(106, 110, 116),
-     GFX_RGB(18, 18, 20),
-     GFX_RGB(20, 20, 22),
-     GFX_RGB(58, 126, 220),
-     GFX_RGB(46, 52, 64),
-     GFX_RGB(58, 126, 220),
-     GFX_RGB(70, 172, 96),
+     GFX_RGB(18,  18,  20),
+     GFX_RGB(20,  20,  22),
+     GFX_RGB(58,  126, 220),
+     GFX_RGB(46,  52,  64),
+     GFX_RGB(58,  126, 220),
+     GFX_RGB(70,  172, 96),
      GFX_RGB(232, 152, 46),
-     GFX_RGB(208, 66, 60),
+     GFX_RGB(208, 66,  60),
      0, 1,
-     1, 0 }
+     0, 1,
+     0 },
+    /* Windows 11 Fluent: light Mica-tinted chrome, warm off-white body, one
+     * soft blue accent and pill-shaped controls. */
+    { "Fluent",
+     GFX_RGB(243, 243, 243),
+     GFX_RGB(196, 196, 197),
+     GFX_RGB(255, 255, 255),
+     GFX_RGB(32,  32,  32),
+     GFX_RGB(28,  28,  30),
+     GFX_RGB(26,  26,  28),
+     GFX_RGB(0,   95,  184),
+     GFX_RGB(28,  28,  30),
+     GFX_RGB(0,   103, 192),
+     GFX_RGB(15,  123, 15),
+     GFX_RGB(157, 93,  0),
+     GFX_RGB(196, 43,  28),
+     0, 0,
+     0, 0,
+     1 }
 };
 
 void gfx_theme_set(int id) {
@@ -1814,11 +1849,148 @@ static void snow_arrow(gfx_surface* surface, int cx, int cy, int up, u32 color) 
     }
 }
 
+/* ---- Fluent (Windows 11) material -------------------------------------
+ * Mica is a tinted, faintly noisy backdrop with a soft gradient, not a blur.
+ * Rasterising it per pixel would cost more than the window contents, so the
+ * material is a banded gradient (four pixels per fill) plus a 16x16 noise
+ * tile generated once. Integer only, no float, independent of frame rate. */
+#define FLUENT_TILE 16
+static u32 fluent_tile[FLUENT_TILE * FLUENT_TILE];
+static int fluent_tile_ready;
+
+static void fluent_noise_init(void) {
+    if (fluent_tile_ready) {
+        return;
+    }
+    u32 x = 0x9e3779b9u;
+    for (int i = 0; i < FLUENT_TILE * FLUENT_TILE; ++i) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        fluent_tile[i] = (x >> 27) & 0xf;
+    }
+    fluent_tile_ready = 1;
+}
+
+void gfx_mica(
+    gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom, unsigned noise) {
+    if (!surface || width <= 0 || height <= 0) {
+        return;
+    }
+    fluent_noise_init();
+    int step = height > 120 ? 4 : 2;
+    for (int row = 0; row < height; row += step) {
+        int span = step;
+        if (row + span > height) {
+            span = height - row;
+        }
+        unsigned t = (unsigned)(row * 255 / (height > 1 ? height - 1 : 1));
+        u32 color = t < 128 ? gfx_blend(top, bottom, t * 2) : gfx_blend(top, bottom, 255 - (t - 128) * 2);
+        gfx_fill(surface, x, y + row, width, span, color);
+    }
+    if (noise) {
+        /* The noise pass writes pixels directly, so it must be clipped against
+         * the surface exactly like gfx_fill(): a window drawn partly off the
+         * screen (or a dock strip shorter than the requested height) used to
+         * walk past the pixel buffer and fault on address 4. */
+        int left = x < 0 ? 0 : x;
+        int top = y < 0 ? 0 : y;
+        int right = x + width > surface->width ? surface->width : x + width;
+        int bottom = y + height > surface->height ? surface->height : y + height;
+        if (right <= left || bottom <= top) {
+            return;
+        }
+        for (int row = top; row < bottom; ++row) {
+            u32* line = surface->pixels + (u32)row * (u32)surface->width + (u32)left;
+            const u32* tile = fluent_tile + ((row - y) & (FLUENT_TILE - 1)) * FLUENT_TILE;
+            for (int col = left; col < right; ++col) {
+                unsigned amount = tile[(col - x) & (FLUENT_TILE - 1)] * noise / 15;
+                if (amount) {
+                    line[col - left] = gfx_blend(
+                        line[col - left],
+                        amount * 2 > noise ? GFX_RGB(255, 255, 255) : GFX_RGB(0, 0, 0),
+                        amount);
+                }
+            }
+        }
+    }
+}
+
+void gfx_fluent_pill(gfx_surface* surface, int x, int y, int width, int height, u32 fill, u32 border) {
+    if (!surface || width <= 0 || height <= 0) {
+        return;
+    }
+    int radius = height / 2;
+    gfx_round_rect(surface, x, y, width, height, radius, fill);
+    gfx_round_frame(surface, x, y, width, height, radius, border);
+    if (height >= 8) {
+        gfx_hline(surface, x + radius / 2 + 1, y + 1, width - radius - 1, gfx_blend(fill, GFX_WHITE, 96));
+    }
+}
+
+/* Windows 11 caption buttons: three flat glyphs flush with the trailing
+ * edge, separated by hairline slots, closing on the far right. */
+static void fluent_window_controls(gfx_surface* surface, int x, int y, int width, int active) {
+    int slot = 46;
+    int bx = x + width - slot * 3;
+    u32 ink = active ? GFX_RGB(30, 30, 30) : GFX_RGB(150, 152, 156);
+    for (int i = 1; i < 3; ++i) {
+        gfx_vline(surface, bx + i * slot - 1, y + 10, 12, GFX_RGB(222, 222, 224));
+    }
+    int cy = y + 16;
+    int close_x = bx + slot * 3 - slot / 2;
+    gfx_line(surface, close_x - 4, cy - 4, close_x + 4, cy + 4, 1, ink);
+    gfx_line(surface, close_x + 4, cy - 4, close_x - 4, cy + 4, 1, ink);
+    int max_x = bx + slot * 2 - slot / 2;
+    gfx_round_frame(surface, max_x - 5, cy - 5, 10, 10, 2, ink);
+    int min_x = bx + slot - slot / 2;
+    gfx_hline(surface, min_x - 6, cy, 12, ink);
+}
+
 void gfx_titlebar_next(gfx_surface* surface, int x, int y, int width, const char* title, int active) {
     if (!surface || width < 80) {
         return;
     }
     int height = gui_theme.aqua ? 26 : 24;
+    if (gui_theme.fluent) {
+        /* Windows 11 title bar: Mica strip, hairline below, the app glyph and
+         * title on the left, flat caption buttons on the right. */
+        const int bar = 32;
+        gfx_mica(
+            surface,
+            x,
+            y,
+            width,
+            bar,
+            active ? GFX_RGB(243, 243, 243) : GFX_RGB(249, 249, 249),
+            active ? GFX_RGB(240, 240, 241) : GFX_RGB(246, 246, 247),
+            6);
+        gfx_hline(surface, x, y + bar - 1, width, GFX_RGB(229, 229, 229));
+        gfx_round_rect(surface, x + 12, y + (bar - 16) / 2, 16, 16, 3, gui_theme.accent);
+        gfx_text_clipped(surface, x + 17, y + (bar - 15) / 2, 12, "K", GFX_WHITE, 0);
+        int text_left = x + 38;
+        int text_width = width - 38 - 140;
+        int glyphs = text_width / 12;
+        if (glyphs < 1) {
+            return;
+        }
+        char clipped[64];
+        int length = 0;
+        while (title[length] && length + 1 < (int)sizeof(clipped) && length < glyphs) {
+            clipped[length] = title[length];
+            ++length;
+        }
+        clipped[length] = 0;
+        gfx_text(
+            surface,
+            text_left,
+            y + (bar - 15) / 2,
+            clipped,
+            active ? GFX_RGB(30, 30, 30) : GFX_RGB(120, 122, 126),
+            0);
+        fluent_window_controls(surface, x, y, width, active);
+        return;
+    }
     if (gui_theme.snow) {
         /* Unified Snow Leopard chrome: one pearl gradient, a hairline of light
          * on the top edge, a single dark rule below, no pinstripes. */
@@ -1952,6 +2124,24 @@ void gfx_titlebar_next(gfx_surface* surface, int x, int y, int width, const char
 
 void gfx_scrollbar(gfx_surface* surface, int x, int y, int height, int position, int total) {
     if (!surface || height < 16) {
+        return;
+    }
+    if (gui_theme.fluent) {
+        /* Windows 11 scroll bar: a thin recessed track and a rounded grey
+         * thumb that only stands out against the material. */
+        const int width = 12;
+        gfx_round_rect(surface, x + 1, y, width - 2, height, (width - 2) / 2, GFX_RGB(250, 250, 251));
+        int thumb = height / 4;
+        if (thumb < 28) {
+            thumb = 28;
+        }
+        if (thumb > height - 8) {
+            thumb = height - 8;
+        }
+        int maximum = total > 1 ? height - thumb - 6 : 0;
+        int offset = maximum && total > 1 ? position * maximum / (total - 1) : 0;
+        gfx_round_rect(
+            surface, x + 3, y + 3 + offset, width - 6, thumb, (width - 6) / 2, GFX_RGB(160, 160, 163));
         return;
     }
     if (gui_theme.snow) {
@@ -2145,6 +2335,10 @@ int gfx_window_raise(int id) {
     return syscall(KOS_SYS_GFX_WINDOW_RAISE, (u32)id, 0, 0, 0);
 }
 
+int gfx_window_focus(int id) {
+    return syscall(KOS_SYS_GFX_WINDOW_FOCUS, (u32)id, 0, 0, 0);
+}
+
 int gfx_window_list(kos_gui_window_info* out, int count) {
     return syscall(KOS_SYS_GFX_WINDOW_LIST, (u32)out, (u32)count, 0, 0);
 }
@@ -2160,4 +2354,186 @@ int gfx_window_post(int id, const kos_gui_event* event) {
 
 int gfx_window_event(int id, kos_gui_event* event) {
     return syscall(KOS_SYS_GFX_WINDOW_EVENT, (u32)event, (u32)id, 0, 0);
+}
+
+/* ------------------------------------------------------------ image loading
+ *
+ * KGS deliberately keeps the image pipeline inside the client process: a
+ * decoded surface is just RGBA pixels, the compositor never parses files.
+ * BMP (24/32-bit, bottom-up or top-down) and binary PPM (P6) cover the two
+ * formats that are trivial to produce without third-party libraries. */
+static int gfx_read_exact(int fd, void* buffer, int length) {
+    u8* out = buffer;
+    int total = 0;
+    while (total < length) {
+        int n = read(fd, out + total, (u32)(length - total));
+        if (n <= 0) {
+            break;
+        }
+        total += n;
+    }
+    return total == length;
+}
+
+gfx_surface* gfx_image_load_bmp(const char* path) {
+    int fd = open(path, KOS_O_READ);
+    if (fd < 0) {
+        return 0;
+    }
+    u8 header[54];
+    if (!gfx_read_exact(fd, header, 54) || header[0] != 'B' || header[1] != 'M') {
+        close(fd);
+        return 0;
+    }
+    u32 data_offset =
+        (u32)header[10] | ((u32)header[11] << 8) | ((u32)header[12] << 16) | ((u32)header[13] << 24);
+    int width =
+        (int)((u32)header[18] | ((u32)header[19] << 8) | ((u32)header[20] << 16) | ((u32)header[21] << 24));
+    int height =
+        (int)((u32)header[22] | ((u32)header[23] << 8) | ((u32)header[24] << 16) | ((u32)header[25] << 24));
+    int bpp = header[28] | (header[29] << 8);
+    int compression = header[30] | (header[31] << 8);
+    if (width <= 0 || width > 4096 || height == 0 || height < -4096 || height > 4096
+        || (bpp != 24 && bpp != 32) || compression != 0) {
+        close(fd);
+        return 0;
+    }
+    int top_down = height < 0;
+    if (top_down) {
+        height = -height;
+    }
+    gfx_surface* image = gfx_surface_create(width, height);
+    if (!image) {
+        close(fd);
+        return 0;
+    }
+    int row_bytes = (width * (bpp / 8) + 3) & ~3;
+    u8* row = malloc((u32)row_bytes);
+    if (!row) {
+        gfx_surface_destroy(image);
+        close(fd);
+        return 0;
+    }
+    for (int y = 0; y < height; ++y) {
+        int source_y = top_down ? y : height - 1 - y;
+        if (seek(fd, data_offset + (u32)source_y * (u32)row_bytes) < 0
+            || !gfx_read_exact(fd, row, row_bytes)) {
+            free(row);
+            gfx_surface_destroy(image);
+            close(fd);
+            return 0;
+        }
+        for (int x = 0; x < width; ++x) {
+            u8* p = row + x * (bpp / 8);
+            image->pixels[y * width + x] = GFX_RGB(p[2], p[1], p[0]);
+        }
+    }
+    free(row);
+    close(fd);
+    return image;
+}
+
+static int gfx_ppm_token(const u8* data, u32 length, u32* cursor, char* out, u32 capacity) {
+    while (*cursor < length) {
+        if (data[*cursor] == '#') {
+            while (*cursor < length && data[*cursor] != '\n') {
+                ++*cursor;
+            }
+        } else if (
+            data[*cursor] == ' ' || data[*cursor] == '\t' || data[*cursor] == '\r' || data[*cursor] == '\n') {
+            ++*cursor;
+        } else {
+            break;
+        }
+    }
+    u32 n = 0;
+    while (*cursor < length && data[*cursor] != ' ' && data[*cursor] != '\t' && data[*cursor] != '\r'
+           && data[*cursor] != '\n' && n + 1 < capacity) {
+        out[n++] = (char)data[(*cursor)++];
+    }
+    out[n] = 0;
+    return (int)n;
+}
+
+gfx_surface* gfx_image_load_ppm(const char* path) {
+    int fd = open(path, KOS_O_READ);
+    if (fd < 0) {
+        return 0;
+    }
+    u32 capacity = 4u * 1024u * 1024u;
+    kos_stat file_info;
+    if (syscall(11, (u32)path, 4, (u32)&file_info, 0) == 0 && file_info.size > 0
+        && file_info.size < capacity) {
+        capacity = file_info.size + 1;
+    }
+    u8* data = malloc(capacity);
+    if (!data) {
+        close(fd);
+        return 0;
+    }
+    u32 length = 0;
+    for (;;) {
+        u32 available = capacity - 1 - length;
+        if (!available) {
+            break;
+        }
+        /* The kernel validates file reads against a 4 KiB ABI window. */
+        u32 want = available > 4096 ? 4096 : available;
+        int n = read(fd, data + length, want);
+        if (n <= 0) {
+            break;
+        }
+        length += (u32)n;
+    }
+    close(fd);
+    char token[32];
+    u32 cursor = 0;
+    if (!gfx_ppm_token(data, length, &cursor, token, sizeof(token)) || strcmp(token, "P6")) {
+        free(data);
+        return 0;
+    }
+    int width = 0, height = 0, maxval = 0;
+    gfx_ppm_token(data, length, &cursor, token, sizeof(token));
+    width = atoi(token);
+    gfx_ppm_token(data, length, &cursor, token, sizeof(token));
+    height = atoi(token);
+    gfx_ppm_token(data, length, &cursor, token, sizeof(token));
+    maxval = atoi(token);
+    if (cursor < length && data[cursor] == '\r' && cursor + 1 < length && data[cursor + 1] == '\n') {
+        cursor += 2;
+    } else if (
+        cursor < length
+        && (data[cursor] == ' ' || data[cursor] == '\n' || data[cursor] == '\r' || data[cursor] == '\t')) {
+        ++cursor;
+    }
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || maxval != 255
+        || cursor + (u32)width * (u32)height * 3u > length) {
+        free(data);
+        return 0;
+    }
+    gfx_surface* image = gfx_surface_create(width, height);
+    if (!image) {
+        free(data);
+        return 0;
+    }
+    for (int i = 0; i < width * height; ++i) {
+        image->pixels[i] = GFX_RGB(data[cursor], data[cursor + 1], data[cursor + 2]);
+        cursor += 3;
+    }
+    free(data);
+    return image;
+}
+
+gfx_surface* gfx_image_load(const char* path) {
+    u32 length = strlen(path);
+    const char* extension = 0;
+    for (u32 i = 0; i < length; ++i) {
+        if (path[i] == '.') {
+            extension = path + i;
+        }
+    }
+    if (extension && (!strcasecmp(extension, ".ppm") || !strcasecmp(extension, ".pnm"))) {
+        return gfx_image_load_ppm(path);
+    }
+    return gfx_image_load_bmp(path);
 }

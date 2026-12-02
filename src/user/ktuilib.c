@@ -73,25 +73,26 @@ int tui_event_read(tui_event* e, int wait) {
 void tui_status(int y) {
     kos_desktop_info info = { 0 };
     syscall(KOS_SYS_DESKTOP, (u32)&info, 0, 0, 0);
-    /* Fixed columns keep the value of a growing counter from colliding with
-     * the next label; the layout indicator owns the right edge. */
+    /* Fixed columns keep growing counters from colliding with the next label.
+     * Uptime and the wall clock answer the two questions a terminal user asks
+     * most often without leaving the application. */
     tui_bar(y, "KintsugiOS | RAM");
     tui_number(17, y, info.free_kib, TUI_HEADER);
-    tui_text(23, y, "KiB | Tasks", TUI_HEADER);
-    tui_number(35, y, info.processes, TUI_HEADER);
-    tui_text(40, y, "Up", TUI_HEADER);
-    u32 seconds = info.uptime;
-    char clock[9];
-    clock[0] = '0' + (seconds / 3600 / 10) % 10;
-    clock[1] = '0' + (seconds / 3600) % 10;
+    tui_text(24, y, "KiB | Tasks", TUI_HEADER);
+    tui_number(36, y, info.processes, TUI_HEADER);
+    tui_text(39, y, "| Up", TUI_HEADER);
+    tui_number(44, y, info.uptime, TUI_HEADER);
+    tui_text(51, y, "s", TUI_HEADER);
+    u32 now = syscall(KOS_SYS_RTC, 0, 0, 0, 0);
+    u32 hour = (now >> 16) & 255, minute = (now >> 8) & 255;
+    char clock[6];
+    clock[0] = '0' + (char)((hour / 10) % 10);
+    clock[1] = '0' + (char)(hour % 10);
     clock[2] = ':';
-    clock[3] = '0' + (seconds / 60 / 10) % 10;
-    clock[4] = '0' + (seconds / 60) % 10;
-    clock[5] = ':';
-    clock[6] = '0' + (seconds / 10) % 10;
-    clock[7] = '0' + seconds % 10;
-    clock[8] = 0;
-    tui_text(43, y, clock, TUI_HEADER);
+    clock[3] = '0' + (char)((minute / 10) % 10);
+    clock[4] = '0' + (char)(minute % 10);
+    clock[5] = 0;
+    tui_text(61, y, clock, TUI_HEADER);
     tui_text(70, y, info.russian ? "RU | ring3" : "EN | ring3", TUI_HEADER);
 }
 

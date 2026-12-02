@@ -567,16 +567,15 @@ void* memmove(void* dest, const void* src, u32 n) {
     const u8* s = (const u8*)src;
 
     if (s < d && d < s + n) {
+        /* Overlapping tail copy stays byte-wise: it runs rarely and the
+         * hardware string op cannot walk backwards without a direction flip. */
         d += n;
         s += n;
         while (n--) {
             *(--d) = *(--s);
         }
-
     } else {
-        for (u32 i = 0; i < n; i++) {
-            d[i] = s[i];
-        }
+        memcpy(dest, src, n);
     }
 
     return dest;

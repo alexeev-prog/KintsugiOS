@@ -15,6 +15,7 @@ int gfxwm_move(int id, int x, int y);
 int gfxwm_resize(int id, u32 width, u32 height);
 int gfxwm_state(int id, int state);
 int gfxwm_raise(int id);
+int gfxwm_focus(int id);
 int gfxwm_list(kos_gui_window_info* out, u32 capacity);
 int gfxwm_read(int id, u32* out, int x, int y, u32 width, u32 height);
 int gfxwm_post(int id, const kos_gui_event* event);

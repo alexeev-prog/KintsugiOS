@@ -81,7 +81,7 @@ static void trim(char* text) {
 static void load_accounts(void) {
     char data[1024];
     account_count = 0;
-    if (read_text("/etc/PASSWD", data, sizeof(data)) <= 0) {
+    if (read_text("/etc/passwd", data, sizeof(data)) <= 0) {
         copy(accounts[0].name, "user", NAME_MAX);
         copy(accounts[0].home, "/home/user", HOME_MAX);
         accounts[0].uid = 1000;
@@ -195,7 +195,7 @@ static void draw_login(
 static int wait_for_account(void) {
     int selected = 0;
     char last[NAME_MAX] = "";
-    if (read_text("/etc/LASTUSER", last, sizeof(last)) > 0) {
+    if (read_text("/etc/lastuser", last, sizeof(last)) > 0) {
         trim(last);
         for (int i = 0; i < account_count; ++i) {
             if (equal(accounts[i].name, last)) {
@@ -267,7 +267,7 @@ static void log_in(int selected) {
         setenv("HOME", "/root");
         syscall(11, (u32) "/root", 3, 0, 0);
     }
-    syscall(10, (u32) "/etc/LASTUSER", (u32)account->name, length(account->name), 0);
+    syscall(10, (u32) "/etc/lastuser", (u32)account->name, length(account->name), 0);
     /* Hand a clean terminal to the shell: the login screen must not remain
      * behind the prompt after authentication. */
     tui_clear(0x07);
@@ -308,7 +308,7 @@ static void ensure_ksersys(void) {
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
-    unsigned char settings[5] = { 1, 5, 1, 0, 1 }; /* theme 5 = Mono, font size 100% */
+    unsigned char settings[5] = { 1, 0, 1, 0, 1 }; /* theme 0 = Classic (multicolour), font size 100% */
     int loaded = syscall(2, (u32) "/etc/VIDEO.CFG", 0, (u32)settings, sizeof(settings));
     if (loaded >= 1 && settings[0] < KOS_VIDEO_MODES) {
         syscall(KOS_SYS_DISPLAY, settings[0], 0, 0, 0);

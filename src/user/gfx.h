@@ -34,6 +34,11 @@ typedef struct {
      * chrome, glossy traffic lights, blue scroll bars with arrow buttons and
      * the 3D Dock shelf. Apps never test this; primitives do. */
     int snow;
+    /* 1 = Windows 11 Fluent: Mica-style tinted backdrop drawn from a
+     * precomputed noise tile plus banded gradients, pill-shaped controls,
+     * soft rounded window corners and a single-pixel hairline. Primitives
+     * branch on this flag only, like aqua/snow. */
+    int fluent;
 } gui_theme_t;
 
 extern gui_theme_t gui_theme;
@@ -54,6 +59,7 @@ enum {
     GUI_THEME_GRAPHITE_AQUA,
     GUI_THEME_SNOW_LEO,
     GUI_THEME_LION,
+    GUI_THEME_FLUENT,
     GUI_THEME_COUNT
 };
 
@@ -144,6 +150,11 @@ void gfx_round_top_gradient(
 /* Capsule (fully rounded) control body with the Aqua gloss band. */
 void gfx_capsule(gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom, u32 border);
 /* Soft drop shadow blended into an opaque destination surface. */
+/* Fluent material: tinted banded gradient plus a 16x16 noise tile, drawn
+ * once per surface region (never per frame). */
+void gfx_mica(gfx_surface* surface, int x, int y, int width, int height, u32 top, u32 bottom, unsigned noise);
+/* Fluent control: capsule fill with a hairline border and a lit top edge. */
+void gfx_fluent_pill(gfx_surface* surface, int x, int y, int width, int height, u32 fill, u32 border);
 void gfx_soft_shadow(gfx_surface* surface, int x, int y, int width, int height, int radius, int depth);
 /* Text with a one-pixel drop shadow: the embossed Aqua label. */
 void gfx_text_shadow(
@@ -176,6 +187,11 @@ void gfx_exit_to_terminal(void);
 
 /* External GUI client protocol. Windows are owned by the kernel; a process
  * may draw into its own window and the compositor (kgui) reads/blits them. */
+gfx_surface* gfx_image_load_bmp(const char* path);
+gfx_surface* gfx_image_load_ppm(const char* path);
+/* Decode by extension: .ppm/.pnm -> P6, everything else -> BMP. */
+gfx_surface* gfx_image_load(const char* path);
+
 int gfx_window_create(int width, int height);
 int gfx_window_close(int id);
 int gfx_window_fill(int id, int x, int y, int width, int height, u32 color);
@@ -185,6 +201,7 @@ int gfx_window_move(int id, int x, int y);
 int gfx_window_resize(int id, int width, int height);
 int gfx_window_state(int id, int state);
 int gfx_window_raise(int id);
+int gfx_window_focus(int id);
 int gfx_window_list(kos_gui_window_info* out, int count);
 int gfx_window_read(int id, u32* out, int x, int y, int width, int height);
 int gfx_window_post(int id, const kos_gui_event* event);

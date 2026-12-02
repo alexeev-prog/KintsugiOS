@@ -108,8 +108,20 @@ cat /hello.txt
 
 TUI-приложения: `kuned [file]` (редактор с undo/поиском/заменой), `kbsm` (монитор памяти),
 `kc` (файловый менеджер). Все хранятся как ELF в `/BIN` и используют `ktuilib`.
+Инструменты: [KCC, KASM и KAKE](docs/KCC_RU.md), [KGS](docs/KGS_RU.md),
+[клавиатура и KKEY](docs/KEYBOARD_RU.md), [плацдарм dwm](ports/dwm/README.md).
+
 Управление и ограничения: [TUI](docs/TUI_RU.md).
 Общие [файловые темы, прокрутка и vik](docs/THEMES_RU.md).
+
+Диагностика и отладка: `ktest` (self-test публичных syscall), `kdbg` (дерево процессов,
+журнал ядра, снимок системы), `klogview` (прокрутка журнала с поиском), `pstree`,
+`sysreport`, `uptime`, `free`. В vik работает `:setcolorscheme <kintsugi|gruvbox|onedark|
+solarized|monokai|catppuccin|rosepine|kanagawa|solarized-light|mono>`.
+
+Doom: `kdoom` проверяет WAD и готовность платформы, а `ports/doom/` содержит
+shim `DG_Init/DG_DrawFrame/DG_GetKey` и инструкцию по сборке doomgeneric.
+WAD не входит в репозиторий; положите его в `/games/DOOM.WAD`.
 
 Пользовательские программы ELF32 выполняются в ring 3 с отдельным адресным
 пространством, стеком и syscalls. `echo`, `cat`, `ls`, `pwd` доступны в `/BIN`.
@@ -622,3 +634,19 @@ sends `rel`/`btn` events through QMP. `mousestat` can verify coordinates.
 Russian text input works after choosing Russian in GUI Settings (CP866 font).
 KGFM supports right-click context menu, create file/folder, copy/cut/paste,
 delete and rename.
+
+## Инструменты сборки и X11
+
+- `tools/kake.py` — Kake, make-совместимая сборка (`-f`, `-n`, цели, переменные, `$@/$<`).
+- `ports/dwm/xlib_kos.c` — Xlib-шим поверх KGS/GUI ABI; `ports/dwm/xlib_kos.h` — контракт.
+- Образы FAT/HDD увеличены до 32 МиБ; `make system-install` сам сохраняет старый образ и создаёт новый.
+
+## Kake в KintsugiOS
+
+- `/bin/KAKE.ELF` читает `KAKEFILE`/`Kakefile`, затем `MAKEFILE`/`Makefile`.
+- Поддержаны переменные, `.PHONY`, зависимости, `$@/$<`, рецепты через `SHELL.ELF`.
+- Пример: `cd / && /bin/KAKE.ELF`.
+
+## KGS
+
+KGS — самостоятельный десктоп в эстетике кинцуги: тёмный лак, золотые швы и бумага васи. Снизу — док на десять мест, в шапке каждого окна — строка меню (`File`/`Edit`/`View`/`Help`). Шесть обоев (`Sumi`, `Koyo`, `Sakura`, `Umi`, `Yuyake`, `Ink`), три акцентные темы (`Gold`, `Silver`, `Vermilion`), перетаскиваемые, сворачиваемые и разворачиваемые окна, контекстные меню, лаунчер и программы Notepad, Explorer, Task Manager, Command Prompt, Calculator, Accounts, Settings и System Information. KGUI для неё не нужен; фон и док кэшируются, кадр собирается по damage-прямоугольникам, курсор сохраняет пиксели под собой.

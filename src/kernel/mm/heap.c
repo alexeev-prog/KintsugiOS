@@ -6,8 +6,23 @@
 #define MAGIC 0x48454150u
 u32 heap_current_end = HEAP_START;
 static mem_block_t* head;
-static u32 allocations, frees, peak;
+static mem_block_t* tail;
+static u32 allocations, frees, peak, live_used;
 _Static_assert(sizeof(mem_block_t) == 16, "heap alignment");
+
+/* Проверка заголовков на каждом шаге аллокации — отладочный инвариант.
+ * Список блоков обходится целиком (best-fit + поиск при free), поэтому
+ * полная проверка каждого заголовка превращала любой вызов в двойной обход
+ * и сравнение с кучей. Включается только для диагностики: `heapdebug on`. */
+static int heap_validate = 0;
+
+void heap_debug(int enabled) {
+    heap_validate = enabled != 0;
+}
+
+int heap_debug_enabled(void) {
+    return heap_validate;
+}
 
 static int valid(mem_block_t* b) {
     u32 p = (u32)b;
@@ -34,11 +49,15 @@ static int valid(mem_block_t* b) {
     return ok;
 }
 
+static inline void check(mem_block_t* b) {
+    if (heap_validate) {
+        valid(b);
+    }
+}
+
 static mem_block_t* find(void* ptr) {
     for (mem_block_t* b = head; b; b = b->next) {
-        if (!valid(b)) {
-            panic("Heap metadata corruption", NULL);
-        }
+        check(b);
         if ((void*)(b + 1) == ptr) {
             return b;
         }
@@ -46,21 +65,21 @@ static mem_block_t* find(void* ptr) {
     return NULL;
 }
 
-static void merge(void) {
-    for (mem_block_t* b = head; b; b = b->next) {
-        if (!valid(b)) {
-            panic("Heap metadata corruption", NULL);
+static void merge_around(mem_block_t* b) {
+    if (!b) {
+        return;
+    }
+    /* Слияние только с непосредственными соседями: куча физически
+     * непрерывна, поэтому достаточно b и b->next. Если поглощается блок,
+     * который был хвостом списка, хвостом становится b — иначе tail
+     * указывал бы на исчезнувший блок и следующий рост кучи писал в
+     * мёртвую память, разрывая список. */
+    while (b->is_free && b->next && b->next->is_free) {
+        if (b->next == tail) {
+            tail = b;
         }
-        while (b->is_free && b->next) {
-            if (!valid(b->next)) {
-                panic("Heap metadata corruption", NULL);
-            }
-            if (!b->next->is_free) {
-                break;
-            }
-            b->size += sizeof(*b) + b->next->size;
-            b->next = b->next->next;
-        }
+        b->size += sizeof(*b) + b->next->size;
+        b->next = b->next->next;
     }
 }
 
@@ -95,16 +114,27 @@ int expand_heap(u32 size) {
     mem_block_t* b = (mem_block_t*)heap_current_end;
     *b = (mem_block_t){ .size = bytes - sizeof(*b), .magic = MAGIC, .is_free = 1 };
     if (!head) {
-        head = b;
+        head = tail = b;
     } else {
-        mem_block_t* last = head;
-        while (last->next) {
-            last = last->next;
+        /* Хвост запоминается: поиск последнего блока обходом списка на
+         * каждом расширении делал рост кучи квадратичным. */
+        mem_block_t* prev;
+        if (tail) {
+            prev = tail;
+        } else {
+            prev = head;
+            while (prev->next) {
+                prev = prev->next;
+            }
         }
-        last->next = b;
+        prev->next = b;
+        /* Новый блок физически примыкает только к прежнему хвосту. Если
+         * прежний хвост свободен, merge_around() поглотит b и хвостом
+         * останется prev; иначе хвост — новый блок. */
+        merge_around(prev);
+        tail = prev->is_free ? prev : b;
     }
     heap_current_end += bytes;
-    merge();
     return 1;
 }
 
@@ -126,6 +156,9 @@ static void split(mem_block_t* b, u32 size) {
     }
     *rest =
         (mem_block_t){ .size = b->size - size - sizeof(*b), .next = b->next, .magic = MAGIC, .is_free = 1 };
+    if (tail == b) {
+        tail = rest;
+    }
     b->size = size;
     b->next = rest;
 }
@@ -138,9 +171,7 @@ void* kmalloc(u32 size) {
     for (;;) {
         mem_block_t* best = NULL;
         for (mem_block_t* b = head; b; b = b->next) {
-            if (!valid(b)) {
-                panic("Heap metadata corruption", NULL);
-            }
+            check(b);
             if (b->is_free && b->size >= size && (!best || b->size < best->size)) {
                 best = b;
             }
@@ -149,9 +180,9 @@ void* kmalloc(u32 size) {
             split(best, size);
             best->is_free = 0;
             ++allocations;
-            meminfo_t info = get_meminfo();
-            if (info.total_used > peak) {
-                peak = info.total_used;
+            live_used += best->size;
+            if (live_used > peak) {
+                peak = live_used;
             }
             return best + 1;
         }
@@ -166,14 +197,24 @@ void kfree(void* ptr) {
         return;
     }
     mem_block_t* b = find(ptr);
-    if (!b || b->is_free) {
-        printf("Invalid/double free: %x\n", (u32)ptr);
+    if (!b) {
+        printf("Invalid free: %x\n", (u32)ptr);
         return;
     }
-    memset(ptr, 0xdd, b->size);
+    if (b->is_free) {
+        printf("Double free: %x\n", (u32)ptr);
+        return;
+    }
+    /* Затирание освобождённого блока 0xdd стоит столько же, сколько
+     * очистка памяти, и выполняется при каждом освобождении окна, буфера
+     * кадра или файла. В обычном режиме оно не нужно; отладка включает. */
+    if (heap_validate) {
+        memset(ptr, 0xdd, b->size);
+    }
+    live_used -= b->size;
     b->is_free = 1;
     ++frees;
-    merge();
+    merge_around(b);
 }
 
 void* krealloc(void* ptr, u32 size) {
@@ -194,27 +235,31 @@ void* krealloc(void* ptr, u32 size) {
     u32 aligned = (size + 15) & ~15u;
     if (b->size >= aligned) {
         split(b, aligned);
-        merge();
         return ptr;
     }
     if (b->next) {
-        if (!valid(b->next)) {
-            panic("Heap metadata corruption", NULL);
-        }
+        check(b->next);
         if (b->next->is_free && b->size + sizeof(*b) + b->next->size >= aligned) {
+            if (b->next == tail) {
+                tail = b;
+            }
+            u32 before = b->size;
             b->size += sizeof(*b) + b->next->size;
             b->next = b->next->next;
             split(b, aligned);
-            meminfo_t info = get_meminfo();
-            if (info.total_used > peak) {
-                peak = info.total_used;
+            /* Keep the live-byte counter honest: the block used to account for
+             * `before` bytes and now accounts for its new size. */
+            live_used = live_used - before + b->size;
+            if (live_used > peak) {
+                peak = live_used;
             }
             return ptr;
         }
     }
+    u32 used = b->size;
     void* fresh = kmalloc(size);
     if (fresh) {
-        memcpy(fresh, ptr, b->size);
+        memcpy(fresh, ptr, used < size ? used : size);
         kfree(ptr);
     }
     return fresh;
@@ -259,9 +304,7 @@ meminfo_t get_meminfo(void) {
                        .free_count = frees,
                        .max_used = peak };
     for (mem_block_t* b = head; b; b = b->next) {
-        if (!valid(b)) {
-            panic("Heap metadata corruption", NULL);
-        }
+        check(b);
         ++info.block_count;
         if (b->is_free) {
             info.total_free += b->size;
